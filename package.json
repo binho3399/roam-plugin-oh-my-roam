@@ -1,0 +1,42 @@
+{
+	"name": "binho-oh-my-roam",
+	"version": "0.1.0",
+	"description": "Pi Roam native orchestrator mode with per-lane model & fallback configuration, delegation helper tools, beforeTool watchdog, and composer toggle.",
+	"repository": "github:binho3399/roam-plugin-oh-my-roam",
+	"homepage": "https://github.com/binho3399/roam-plugin-oh-my-roam#readme",
+	"bugs": {
+		"url": "https://github.com/binho3399/roam-plugin-oh-my-roam/issues"
+	},
+	"keywords": [
+		"pi-roam-plugin",
+		"pi-roam",
+		"pi-plugin",
+		"orchestrator",
+		"subagents",
+		"ai-agent"
+	],
+	"license": "MIT",
+	"type": "module",
+	"exports": {
+		"./contract": "./contract.ts"
+	},
+	"engines": {
+		"node": ">=26.15.1"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.12.0"
+	},
+	"devDependencies": {
+		"@earendil-works/pi-roam": "1.12.0",
+		"@biomejs/biome": "2.3.5",
+		"@testing-library/dom": "10.4.2",
+		"@types/node": "22.19.19",
+		"typescript": "7.1.1-rc"
+	},
+	"scripts": {
+		"format": "biome check --write .",
+		"check": "tsc -p . && biome check --error-on-warnings . && pi-roam plugin check .",
+		"test": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"test/*.test.ts\"",
+		"test:page": "node --disable-warning=ExperimentalWarning test/run-page-tests.ts"
+	}
+}

@@ -1,0 +1,167 @@
+/* Oh My Roam composer toggle, status popover, and sheet editors. Elanor tokens only. */
+
+.trigger {
+	display: inline-flex;
+	flex: none;
+	align-self: center;
+	align-items: center;
+	justify-content: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: var(--semantic-dimension-size-small);
+	block-size: var(--semantic-dimension-size-small);
+	padding-block: var(--semantic-dimension-space-padding-none);
+	padding-inline: var(--semantic-dimension-space-padding-x-small);
+	border: var(--semantic-dimension-border-width-default) solid transparent;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-ghost-neutral);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	cursor: pointer;
+}
+
+.trigger[data-enabled="true"] {
+	color: var(--semantic-color-text-positive);
+	background: var(--semantic-color-background-fill-ghost-positive);
+	border-color: var(--semantic-color-border-positive);
+}
+
+.trigger:hover,
+.trigger[data-popup-open] {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.trigger[data-enabled="true"]:hover,
+.trigger[data-enabled="true"][data-popup-open] {
+	background: var(--semantic-color-background-fill-ghost-positive-hover);
+}
+
+.trigger:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-ring);
+}
+
+.trigger svg {
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+}
+
+.panel {
+	box-sizing: border-box;
+	inline-size: min(
+		var(--semantic-dimension-size-max-width-popover),
+		calc(100vw - var(--semantic-dimension-space-padding-large))
+	);
+	max-block-size: min(var(--semantic-dimension-size-max-height-search-dialog), 75dvh);
+	overflow: auto;
+	padding: var(--semantic-dimension-space-padding-medium);
+	border-radius: var(--semantic-dimension-radius-default);
+	background: var(--semantic-color-background-surface);
+	color: var(--semantic-color-text-primary);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	box-shadow: var(--semantic-shadow-popup);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.panelHeader {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin-block-end: var(--semantic-dimension-space-gap-small);
+}
+
+.panelTitle {
+	margin: 0;
+	font: var(--semantic-typography-ui-primary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+
+.pill {
+	padding-block: var(--semantic-dimension-space-padding-xx-small);
+	padding-inline: var(--semantic-dimension-space-padding-x-small);
+	border-radius: var(--semantic-dimension-radius-full);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.pill[data-enabled="true"] {
+	background: var(--semantic-color-background-fill-secondary-positive);
+	color: var(--semantic-color-text-positive);
+}
+
+.meta {
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	margin-block-end: var(--semantic-dimension-space-gap-small);
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.metaRow {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.metaRow strong {
+	color: var(--semantic-color-text-primary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+
+.lanesSummary {
+	border-block-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	padding-block-start: var(--semantic-dimension-space-padding-small);
+	margin-block: var(--semantic-dimension-space-gap-small);
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.laneSummaryRow {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.laneSummaryModel {
+	color: var(--semantic-color-text-secondary);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.note {
+	margin-block-start: var(--semantic-dimension-space-gap-x-small);
+	margin-block-end: 0;
+	margin-inline: 0;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.field {
+	inline-size: 100%;
+}
+
+.readOnlyText {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.fallbackBox {
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	padding-inline-start: var(--semantic-dimension-space-padding-small);
+	border-inline-start: var(--semantic-dimension-border-width-medium) solid var(--semantic-color-border-secondary);
+}
+
+.fallbackHead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-secondary);
+}
