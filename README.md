@@ -19,13 +19,13 @@ Pi Roam native orchestrator mode with per-lane model & fallback configuration, C
 Install on a running Pi Roam instance via the CLI:
 
 ```bash
-pi-roam plugin install git:[github.com/binho3399/roam-plugin-oh-my-roam](https://github.com/binho3399/roam-plugin-oh-my-roam)
+pi-roam plugin install git:github.com/binho3399/roam-plugin-oh-my-roam
 ```
 
 To pin a specific release tag:
 
 ```bash
-pi-roam plugin install git:[github.com/binho3399/roam-plugin-oh-my-roam@v0.1.0](https://github.com/binho3399/roam-plugin-oh-my-roam@v0.1.0)
+pi-roam plugin install git:github.com/binho3399/roam-plugin-oh-my-roam@v0.1.0
 ```
 
 You can also install it from Pi Roam's **Plugins** page using **Add plugin** with `git:github.com/binho3399/roam-plugin-oh-my-roam` (or the repository URL).
