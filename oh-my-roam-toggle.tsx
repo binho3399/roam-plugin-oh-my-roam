@@ -84,11 +84,6 @@ function OhMyRoamChip({ session }: { readonly session: SessionId }) {
 				title={enabled ? `${t("panelTitle")} (${enforcementLabel})` : t("panelTitle")}
 			>
 				<CallSplitIcon aria-hidden="true" />
-				{enabled ? (
-					<span className={styles.badge} data-enforcement={data.enforcement}>
-						{enforcementLabel}
-					</span>
-				) : null}
 			</Popover.Trigger>
 			<Popover.Portal>
 				<Popover.Positioner side="top" align="start" sideOffset={8} collisionPadding={12}>

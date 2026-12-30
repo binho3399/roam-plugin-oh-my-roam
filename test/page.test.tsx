@@ -117,6 +117,8 @@ it("displays current status in OhMyRoamFooter and toggles to create a session ov
 
 	const trigger = await page.screen.findByRole("button", { name: "Oh My Roam" });
 	assert.equal(trigger.getAttribute("data-enabled"), "false");
+	assert.equal(trigger.textContent, "");
+	assert.equal(trigger.getAttribute("title"), "Oh My Roam");
 
 	await page.user.click(trigger);
 	await page.screen.findByText("Off");
@@ -133,7 +135,8 @@ it("displays current status in OhMyRoamFooter and toggles to create a session ov
 	await page.screen.findByText("Set");
 	await page.screen.findByRole("button", { name: "Turn off for this session" });
 	assert.equal(trigger.getAttribute("data-enabled"), "true");
-	assert.equal(trigger.textContent, "Guard");
+	assert.equal(trigger.textContent, "");
+	assert.equal(trigger.getAttribute("title"), "Oh My Roam (Guard)");
 	await waitFor(() => assert.ok(page.screen.queryByText(/Inherited from above/) === null));
 
 	const inSession = await page.things.placesIn(session);
@@ -162,7 +165,8 @@ it("disables the OhMyRoamFooter toggle button when the viewer has read-only acce
 
 	const trigger = await page.screen.findByRole("button", { name: "Oh My Roam" });
 	assert.equal(trigger.getAttribute("data-enabled"), "true");
-	assert.equal(trigger.textContent, "Guard");
+	assert.equal(trigger.textContent, "");
+	assert.equal(trigger.getAttribute("title"), "Oh My Roam (Guard)");
 
 	await page.user.click(trigger);
 	await page.screen.findByText("On");
@@ -194,7 +198,8 @@ it("disables the OhMyRoamFooter toggle button for an inherited config when the v
 
 	const trigger = await page.screen.findByRole("button", { name: "Oh My Roam" });
 	assert.equal(trigger.getAttribute("data-enabled"), "true");
-	assert.equal(trigger.textContent, "Guard");
+	assert.equal(trigger.textContent, "");
+	assert.equal(trigger.getAttribute("title"), "Oh My Roam (Guard)");
 
 	await page.user.click(trigger);
 	await page.screen.findByText("On");
@@ -440,7 +445,9 @@ it("shows accurate Read-only shell status under delegate-only and instruct in Oh
 	await page.loaded();
 
 	const trigger = await page.screen.findByRole("button", { name: "Oh My Roam" });
-	assert.equal(trigger.textContent, "Guard");
+	assert.equal(trigger.getAttribute("data-enabled"), "true");
+	assert.equal(trigger.textContent, "");
+	assert.equal(trigger.getAttribute("title"), "Oh My Roam (Guard)");
 	await page.user.click(trigger);
 	await page.screen.findByText("Delegate-only");
 	await page.screen.findByText("Blocked");
@@ -476,7 +483,9 @@ it("shows accurate Read-only shell status under delegate-only and instruct in Oh
 	await page.loaded();
 
 	const instructTrigger = await page.screen.findByRole("button", { name: "Oh My Roam" });
-	assert.equal(instructTrigger.textContent, "Instruct");
+	assert.equal(instructTrigger.getAttribute("data-enabled"), "true");
+	assert.equal(instructTrigger.textContent, "");
+	assert.equal(instructTrigger.getAttribute("title"), "Oh My Roam (Instruct)");
 	await page.user.click(instructTrigger);
 	await page.screen.findByText("Allowed");
 });
@@ -516,6 +525,7 @@ it("allows toggling on when no config is visible and opens settings when a confi
 	const trigger = await page.screen.findByRole("button", { name: "Oh My Roam" });
 	assert.equal(trigger.getAttribute("data-enabled"), "false");
 	assert.equal(trigger.textContent, "");
+	assert.equal(trigger.getAttribute("title"), "Oh My Roam");
 
 	await page.user.click(trigger);
 	await page.screen.findByText("Off");
@@ -531,7 +541,8 @@ it("allows toggling on when no config is visible and opens settings when a confi
 	await page.screen.findByText("On");
 	await page.screen.findByRole("button", { name: "Turn off for this session" });
 	assert.equal(trigger.getAttribute("data-enabled"), "true");
-	assert.equal(trigger.textContent, "Guard");
+	assert.equal(trigger.textContent, "");
+	assert.equal(trigger.getAttribute("title"), "Oh My Roam (Guard)");
 
 	const openSettingsButton = await page.screen.findByRole("button", { name: "Open settings" });
 	await page.user.click(openSettingsButton);

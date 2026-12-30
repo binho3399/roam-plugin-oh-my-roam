@@ -13,7 +13,7 @@ Pi Roam native orchestrator mode with per-lane model & fallback configuration, C
 - **Custom rules (`extraRules`)**: optional project- or session-specific rules appended to the orchestrator prompt (up to 2,000 characters).
 - **Code Mode tools**: `binho__oh_my_roam__config__lanes` and `binho__oh_my_roam__config__resolve`.
 - **Audit logging**: `beforeTool` emits structured JSON audit logs with running allow/block totals on blocked calls by default (set `OH_MY_ROAM_AUDIT_LOG=all` to also log allowed calls).
-- **Composer toggle**: footer button with a compact enforcement badge (when enabled) and status popover showing status, policy settings, configured lanes, and a quick **Open settings** action; toggles orchestrator mode on/off for the current session, creating a session-level override when inherited or when no parent config is visible.
+- **Composer toggle**: icon-only footer button (with enforcement mode in its hover tooltip when enabled) and status popover showing status, policy settings, configured lanes, and a quick **Open settings** action; toggles orchestrator mode on/off for the current session, creating a session-level override when inherited or when no parent config is visible.
 
 ## Install
 

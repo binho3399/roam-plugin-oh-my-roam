@@ -44,12 +44,6 @@
 	block-size: var(--semantic-dimension-size-icon-small);
 }
 
-.badge {
-	font: var(--semantic-typography-ui-tertiary);
-	font-weight: var(--semantic-font-weight-ui-emphasis);
-	line-height: 1;
-}
-
 .panel {
 	box-sizing: border-box;
 	inline-size: min(
