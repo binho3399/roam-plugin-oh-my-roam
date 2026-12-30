@@ -20,6 +20,10 @@ import { OhMyRoamFooter } from "../oh-my-roam-toggle.tsx";
 
 const TEST_BY = { kind: "plugin", plugin: "pi.testing" as PluginName } as const;
 
+function isButtonDisabled(btn: HTMLButtonElement): boolean {
+	return btn.disabled || btn.getAttribute("aria-disabled") === "true" || btn.hasAttribute("data-disabled");
+}
+
 it("toggles enabled and edits extraRules and a lane in OhMyRoamSettings", async () => {
 	const page = await componentPage();
 	const config = await page.make(OhMyRoamConfigKind, {
@@ -139,12 +143,7 @@ it("disables the OhMyRoamFooter toggle button when the viewer has read-only acce
 	const toggleButton = (await page.screen.findByRole("button", {
 		name: "Turn off for this session",
 	})) as HTMLButtonElement;
-	assert.equal(
-		toggleButton.disabled ||
-			toggleButton.getAttribute("aria-disabled") === "true" ||
-			toggleButton.hasAttribute("data-disabled"),
-		true,
-	);
+	assert.equal(isButtonDisabled(toggleButton), true);
 });
 
 it("disables the OhMyRoamFooter toggle button for an inherited config when the viewer has read-only access", async () => {
@@ -177,12 +176,7 @@ it("disables the OhMyRoamFooter toggle button for an inherited config when the v
 	const toggleButton = (await page.screen.findByRole("button", {
 		name: "Turn off for this session",
 	})) as HTMLButtonElement;
-	assert.equal(
-		toggleButton.disabled ||
-			toggleButton.getAttribute("aria-disabled") === "true" ||
-			toggleButton.hasAttribute("data-disabled"),
-		true,
-	);
+	assert.equal(isButtonDisabled(toggleButton), true);
 });
 
 it("supports OhMyRoamMake flow and validates extraRules length", async () => {
@@ -228,6 +222,27 @@ it("supports OhMyRoamMake flow and validates extraRules length", async () => {
 		assert.deepEqual(latest.input.lanes?.fixer?.tools, ["read", "edit"]);
 		assert.equal(latest.input.lanes?.fixer?.prompt, "Fix carefully.");
 	});
+
+	// Edit Explorer lane without blurring/saving, close, and reopen to verify unsaved draft preservation
+	await page.user.click(await page.screen.findByRole("button", { name: /Explorer/ }));
+	const explorerTools = (await page.screen.findByLabelText(/Default tools/)) as HTMLInputElement;
+	const explorerPrompt = (await page.screen.findByLabelText(/Role prompt/)) as HTMLTextAreaElement;
+	fireEvent.change(explorerTools, { target: { value: "read, grep" } });
+	fireEvent.change(explorerPrompt, { target: { value: "Unsaved explorer draft." } });
+	fireEvent.click(await page.screen.findByRole("button", { name: "Close" }));
+	await waitFor(() => assert.equal(page.screen.queryByLabelText(/Role prompt/), null));
+	assert.equal(latest?.kind, "ready");
+	if (latest?.kind === "ready") {
+		assert.notEqual(latest.input.lanes?.explorer?.prompt, "Unsaved explorer draft.");
+	}
+
+	await page.user.click(await page.screen.findByRole("button", { name: /Explorer/ }));
+	const reopenedExplorerTools = (await page.screen.findByLabelText(/Default tools/)) as HTMLInputElement;
+	const reopenedExplorerPrompt = (await page.screen.findByLabelText(/Role prompt/)) as HTMLTextAreaElement;
+	assert.equal(reopenedExplorerTools.value, "read, grep");
+	assert.equal(reopenedExplorerPrompt.value, "Unsaved explorer draft.");
+	fireEvent.click(await page.screen.findByRole("button", { name: "Close" }));
+	await waitFor(() => assert.equal(page.screen.queryByLabelText(/Role prompt/), null));
 
 	page.render(
 		<OhMyRoamMake
@@ -285,20 +300,10 @@ it("handles fallback CRUD, disables controls while pending, and preserves drafts
 	await heldAdd.made;
 
 	await waitFor(() => {
-		assert.equal(
-			addButton.disabled ||
-				addButton.getAttribute("aria-disabled") === "true" ||
-				addButton.hasAttribute("data-disabled"),
-			true,
-		);
+		assert.equal(isButtonDisabled(addButton), true);
 		const removeButtons = page.screen.getAllByRole("button", { name: "Remove" }) as HTMLButtonElement[];
 		assert.ok(removeButtons.length === 1);
-		assert.equal(
-			removeButtons[0]!.disabled ||
-				removeButtons[0]!.getAttribute("aria-disabled") === "true" ||
-				removeButtons[0]!.hasAttribute("data-disabled"),
-			true,
-		);
+		assert.equal(isButtonDisabled(removeButtons[0]!), true);
 	});
 
 	heldAdd.release();
@@ -342,21 +347,11 @@ it("validates lane tools count and length limits in OhMyRoamSettings", async () 
 	fireEvent.change(toolsInput, { target: { value: tooManyTools } });
 	await page.screen.findByText("At most 40 tools are allowed per lane.");
 	const saveButton = (await page.screen.findByRole("button", { name: "Save" })) as HTMLButtonElement;
-	assert.equal(
-		saveButton.disabled ||
-			saveButton.getAttribute("aria-disabled") === "true" ||
-			saveButton.hasAttribute("data-disabled"),
-		true,
-	);
+	assert.equal(isButtonDisabled(saveButton), true);
 
 	fireEvent.change(toolsInput, { target: { value: "a".repeat(121) } });
 	await page.screen.findByText("Each tool name must be 120 characters or fewer.");
-	assert.equal(
-		saveButton.disabled ||
-			saveButton.getAttribute("aria-disabled") === "true" ||
-			saveButton.hasAttribute("data-disabled"),
-		true,
-	);
+	assert.equal(isButtonDisabled(saveButton), true);
 
 	fireEvent.change(toolsInput, { target: { value: "read, edit" } });
 	await waitFor(() => {
@@ -500,4 +495,168 @@ it("allows toggling on when no config is visible and opens settings when a confi
 		assert.equal(opened[0]!.target.workspace, session);
 		assert.deepEqual(opened[0]!.to, { kind: "settings" });
 	});
+});
+
+it("preserves unsaved drafts in ExtraRulesSheet and LaneSheet across close and reopen", async () => {
+	const page = await componentPage();
+	const config = await page.make(OhMyRoamConfigKind, {
+		name: "Oh My Roam",
+		input: {
+			enabled: true,
+			extraRules: "Saved rule.",
+			lanes: {
+				fixer: { tools: ["read"], prompt: "Saved prompt." },
+			},
+		},
+	});
+
+	page.render(<Settings target={{ kind: "thing", workspace: page.team, thing: config }} />);
+	await page.loaded();
+
+	// Edit extraRules without saving, close, and reopen
+	await page.user.click(await page.screen.findByRole("button", { name: "Saved rule." }));
+	const rulesArea = (await page.screen.findByPlaceholderText(
+		/Extra project-specific delegation rules/,
+	)) as HTMLTextAreaElement;
+	await page.user.type(rulesArea, " Draft suffix.");
+	await page.user.click(await page.screen.findByRole("button", { name: "Close" }));
+	await waitFor(() =>
+		assert.equal(page.screen.queryByPlaceholderText(/Extra project-specific delegation rules/), null),
+	);
+
+	await page.user.click(await page.screen.findByRole("button", { name: "Saved rule." }));
+	const reopenedRules = (await page.screen.findByPlaceholderText(
+		/Extra project-specific delegation rules/,
+	)) as HTMLTextAreaElement;
+	assert.equal(reopenedRules.value, "Saved rule. Draft suffix.");
+	await page.user.click(await page.screen.findByRole("button", { name: "Save" }));
+	await page.screen.findByText("Saved");
+	await page.user.click(await page.screen.findByRole("button", { name: "Close" }));
+	await page.screen.findByText("Saved rule. Draft suffix.");
+
+	// Edit fixer tools & prompt without saving, close, and reopen
+	await page.user.click(await page.screen.findByRole("button", { name: /Fixer/ }));
+	const toolsInput = (await page.screen.findByLabelText(/Default tools/)) as HTMLInputElement;
+	await page.user.type(toolsInput, ", edit");
+	const promptArea = (await page.screen.findByLabelText(/Role prompt/)) as HTMLTextAreaElement;
+	await page.user.type(promptArea, " Draft note.");
+	await page.user.click(await page.screen.findByRole("button", { name: "Close" }));
+	await waitFor(() => assert.equal(page.screen.queryByLabelText(/Default tools/), null));
+
+	await page.user.click(await page.screen.findByRole("button", { name: /Fixer/ }));
+	const reopenedTools = (await page.screen.findByLabelText(/Default tools/)) as HTMLInputElement;
+	const reopenedPrompt = (await page.screen.findByLabelText(/Role prompt/)) as HTMLTextAreaElement;
+	assert.equal(reopenedTools.value, "read, edit");
+	assert.equal(reopenedPrompt.value, "Saved prompt. Draft note.");
+	await page.user.click(await page.screen.findByRole("button", { name: "Save" }));
+	await waitFor(() => assert.equal(page.screen.queryByRole("button", { name: "Save" }), null));
+	await page.user.click(await page.screen.findByRole("button", { name: "Close" }));
+});
+
+it("updates primary and fallback models via ModelPicker in OhMyRoamSettings", async () => {
+	const page = await componentPage();
+	const provider = "01900000-0000-7000-8000-000000000001" as ProviderId;
+	const primaryModel: ModelChoice = {
+		provider,
+		model: "gpt-4o" as ModelId,
+		thinking: "medium",
+	};
+	const fallbackModel: ModelChoice = {
+		provider,
+		model: "gpt-4o-mini" as ModelId,
+		thinking: "medium",
+	};
+	const config = await page.make(OhMyRoamConfigKind, {
+		name: "Oh My Roam",
+		input: {
+			enabled: true,
+			lanes: {
+				fixer: {
+					model: primaryModel,
+					fallbacks: [fallbackModel],
+					tools: ["read"],
+					prompt: "Initial prompt.",
+				},
+			},
+		},
+	});
+
+	page.render(<Settings target={{ kind: "thing", workspace: page.team, thing: config }} />);
+	await page.loaded();
+
+	await page.screen.findByText("gpt-4o (medium) +1");
+	await page.user.click(await page.screen.findByRole("button", { name: /Fixer/ }));
+	await page.screen.findByText("Fallback models (1/5)");
+
+	const laneRoot = document.querySelector('[data-lane="fixer"]');
+	assert.ok(laneRoot instanceof HTMLElement);
+	const getThinkingTriggers = () =>
+		Array.from(laneRoot.querySelectorAll("[data-providers-thinking]")) as HTMLElement[];
+	assert.equal(getThinkingTriggers().length, 2);
+
+	// Change primary model choice via ModelPicker
+	await page.user.click(getThinkingTriggers()[0]!);
+	const highOption = await waitFor(() => {
+		const el = document.querySelector('[data-providers-level="high"]');
+		assert.ok(el instanceof HTMLElement);
+		return el;
+	});
+	await page.user.click(highOption);
+
+	await waitFor(() => {
+		const setCalls = page.calls.log.filter(
+			(call) => call.contract === OhMyRoamConfigKind.contract.name && call.method === "set",
+		);
+		assert.ok(
+			setCalls.some((call) => {
+				const patch = call.args[0] as OhMyRoamPatch | undefined;
+				return (
+					patch?.lanes?.fixer?.model?.model === primaryModel.model &&
+					patch?.lanes?.fixer?.model?.thinking === "high"
+				);
+			}),
+		);
+		const triggers = getThinkingTriggers();
+		assert.equal(triggers.length, 2);
+		assert.match(triggers[0]!.textContent ?? "", /high/);
+	});
+
+	// Change fallback model choice via ModelPicker
+	await page.user.click(getThinkingTriggers()[1]!);
+	const lowOption = await waitFor(() => {
+		const el = document.querySelector('[data-providers-level="low"]');
+		assert.ok(el instanceof HTMLElement);
+		return el;
+	});
+	await page.user.click(lowOption);
+
+	await waitFor(() => {
+		const setCalls = page.calls.log.filter(
+			(call) => call.contract === OhMyRoamConfigKind.contract.name && call.method === "set",
+		);
+		assert.ok(
+			setCalls.some((call) => {
+				const patch = call.args[0] as OhMyRoamPatch | undefined;
+				const updated = patch?.lanes?.fixer?.fallbacks?.[0];
+				return updated?.model === fallbackModel.model && updated?.thinking === "low";
+			}),
+		);
+		const triggers = getThinkingTriggers();
+		assert.equal(triggers.length, 2);
+		assert.match(triggers[1]!.textContent ?? "", /low/);
+	});
+
+	// Close and verify summary row and persisted state on reopen
+	await page.user.click(await page.screen.findByRole("button", { name: "Close" }));
+	await waitFor(() => assert.equal(document.querySelector('[data-lane="fixer"]'), null));
+	await page.screen.findByText("gpt-4o (high) +1");
+
+	await page.user.click(await page.screen.findByRole("button", { name: /Fixer/ }));
+	const reopenedLane = document.querySelector('[data-lane="fixer"]');
+	assert.ok(reopenedLane instanceof HTMLElement);
+	const reopenedTriggers = Array.from(reopenedLane.querySelectorAll("[data-providers-thinking]"));
+	assert.equal(reopenedTriggers.length, 2);
+	assert.match(reopenedTriggers[0]!.textContent ?? "", /high/);
+	assert.match(reopenedTriggers[1]!.textContent ?? "", /low/);
+	await page.user.click(await page.screen.findByRole("button", { name: "Close" }));
 });

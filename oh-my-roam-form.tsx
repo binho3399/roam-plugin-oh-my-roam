@@ -34,7 +34,11 @@ import {
 	type LaneId,
 	type LanesConfig,
 	type LanesPatch,
+	MAX_EXTRA_RULES_LENGTH,
 	MAX_FALLBACKS,
+	MAX_LANE_PROMPT_LENGTH,
+	MAX_LANE_TOOL_LENGTH,
+	MAX_LANE_TOOLS,
 	type ModelPolicy,
 	OhMyRoamConfigKind,
 	type OhMyRoamPatch,
@@ -54,10 +58,30 @@ export const CONFIG_READ = [
 ] as const;
 
 const EXTRA_RULES_SHEET = "extra-rules";
-const MAX_EXTRA_RULES_LENGTH = 2000;
-const MAX_LANE_PROMPT_LENGTH = 2000;
-const MAX_LANE_TOOLS = 40;
-const MAX_LANE_TOOL_LENGTH = 120;
+
+type LaneDraft = {
+	readonly tools?: string;
+	readonly prompt?: string;
+};
+
+function FieldLabelWithCount({
+	label,
+	length,
+	max,
+}: {
+	readonly label: string;
+	readonly length: number;
+	readonly max: number;
+}) {
+	return (
+		<div className={styles.fieldHeader}>
+			<Field.Label>{label}</Field.Label>
+			<span className={styles.charCount} data-over={length > max ? "true" : "false"}>
+				{length}/{max}
+			</span>
+		</div>
+	);
+}
 
 function parseTools(raw: string): string[] {
 	return raw
@@ -148,12 +172,30 @@ function MakeBody({ workspace, onState, start, blocked, prefill }: MakeFormProps
 	const [allowReadCommands, setAllowReadCommands] = useState(prefill?.allowReadCommands ?? start.allowReadCommands);
 	const [extraRules, setExtraRules] = useState(prefill?.extraRules ?? start.extraRules);
 	const [lanes, setLanes] = useState<LanesConfig>(() => mergeLanes(start.lanes, prefill?.lanes));
+	const [laneDrafts, setLaneDrafts] = useState<Partial<Record<LaneId, LaneDraft>>>({});
+
+	const setLaneDraftField = (laneId: LaneId, field: "tools" | "prompt", value: string | undefined) => {
+		setLaneDrafts((prev) => {
+			const current = prev[laneId];
+			const nextDraft: LaneDraft = {
+				...current,
+				[field]: value,
+			};
+			if (nextDraft.tools === undefined && nextDraft.prompt === undefined) {
+				if (!(laneId in prev)) return prev;
+				const copy = { ...prev };
+				delete copy[laneId];
+				return copy;
+			}
+			return { ...prev, [laneId]: nextDraft };
+		});
+	};
 
 	const updateDraftLane = (laneId: LaneId, patch: LaneConfigPatch) => {
 		setLanes((prev) => ({ ...prev, [laneId]: mergeLane(prev[laneId], patch) }));
 	};
 
-	const extraRulesError = extraRules.trim().length > MAX_EXTRA_RULES_LENGTH ? t("errExtraRulesTooLong") : undefined;
+	const extraRulesError = extraRules.length > MAX_EXTRA_RULES_LENGTH ? t("errExtraRulesTooLong") : undefined;
 
 	useMakeState(
 		onState,
@@ -235,15 +277,7 @@ function MakeBody({ workspace, onState, start, blocked, prefill }: MakeFormProps
 				/>
 			</RowList>
 			<Field.Root className={styles.field}>
-				<div className={styles.fieldHeader}>
-					<Field.Label>{t("fieldExtraRules")}</Field.Label>
-					<span
-						className={styles.charCount}
-						data-over={extraRules.length > MAX_EXTRA_RULES_LENGTH ? "true" : "false"}
-					>
-						{extraRules.length}/{MAX_EXTRA_RULES_LENGTH}
-					</span>
-				</div>
+				<FieldLabelWithCount label={t("fieldExtraRules")} length={extraRules.length} max={MAX_EXTRA_RULES_LENGTH} />
 				<TextArea
 					disabled={blocked}
 					maxLength={MAX_EXTRA_RULES_LENGTH}
@@ -273,6 +307,10 @@ function MakeBody({ workspace, onState, start, blocked, prefill }: MakeFormProps
 						key={openLaneId}
 						laneId={openLaneId}
 						lane={lanes[openLaneId]}
+						draftTools={laneDrafts[openLaneId]?.tools}
+						draftPrompt={laneDrafts[openLaneId]?.prompt}
+						onDraftToolsChange={(value) => setLaneDraftField(openLaneId, "tools", value)}
+						onDraftPromptChange={(value) => setLaneDraftField(openLaneId, "prompt", value)}
 						workspace={workspace}
 						models={models}
 						canEdit={!blocked}
@@ -302,6 +340,25 @@ export function OhMyRoamSettings({
 	const { t } = useMessages(messages);
 	const offered = useSessionModels(workspace, "new");
 	const models = offered.kind === "ready" ? offered.rows : undefined;
+	const [draftExtraRules, setDraftExtraRules] = useState<string | undefined>();
+	const [laneDrafts, setLaneDrafts] = useState<Partial<Record<LaneId, LaneDraft>>>({});
+
+	const setLaneDraftField = (laneId: LaneId, field: "tools" | "prompt", value: string | undefined) => {
+		setLaneDrafts((prev) => {
+			const current = prev[laneId];
+			const nextDraft: LaneDraft = {
+				...current,
+				[field]: value,
+			};
+			if (nextDraft.tools === undefined && nextDraft.prompt === undefined) {
+				if (!(laneId in prev)) return prev;
+				const copy = { ...prev };
+				delete copy[laneId];
+				return copy;
+			}
+			return { ...prev, [laneId]: nextDraft };
+		});
+	};
 
 	const enforcementOptions = [
 		{ value: "instruct" as const, label: t("enfInstruct") },
@@ -386,7 +443,12 @@ export function OhMyRoamSettings({
 			</RowList>
 			{sheet.isOpen(EXTRA_RULES_SHEET) ? (
 				<SheetFrame onClose={sheet.close} title={t("fieldExtraRules")}>
-					<ExtraRulesSheet extraRules={extraRules} edit={edit} />
+					<ExtraRulesSheet
+						extraRules={extraRules}
+						draftRules={draftExtraRules}
+						onDraftChange={setDraftExtraRules}
+						edit={edit}
+					/>
 				</SheetFrame>
 			) : null}
 			{openLaneId !== undefined ? (
@@ -395,6 +457,9 @@ export function OhMyRoamSettings({
 						key={openLaneId}
 						laneId={openLaneId}
 						lane={lanes[openLaneId]}
+						draft={laneDrafts[openLaneId]}
+						onDraftToolsChange={(value) => setLaneDraftField(openLaneId, "tools", value)}
+						onDraftPromptChange={(value) => setLaneDraftField(openLaneId, "prompt", value)}
 						workspace={workspace}
 						models={models}
 						edit={edit}
@@ -469,10 +534,19 @@ function PickSettingRow<T extends string>({
 	);
 }
 
-function ExtraRulesSheet({ extraRules, edit }: { readonly extraRules: string; readonly edit: ConfigEdit | undefined }) {
+function ExtraRulesSheet({
+	extraRules,
+	draftRules,
+	onDraftChange,
+	edit,
+}: {
+	readonly extraRules: string;
+	readonly draftRules: string | undefined;
+	readonly onDraftChange: (value: string | undefined) => void;
+	readonly edit: ConfigEdit | undefined;
+}) {
 	const { t } = useMessages(messages);
 	const action = useAction(edit);
-	const [draftRules, setDraftRules] = useState<string>();
 	const [saved, setSaved] = useState(false);
 
 	if (edit === undefined) {
@@ -481,14 +555,14 @@ function ExtraRulesSheet({ extraRules, edit }: { readonly extraRules: string; re
 
 	const shownRules = draftRules ?? extraRules;
 	const dirty = draftRules !== undefined && draftRules !== extraRules;
-	const rulesError = shownRules.trim().length > MAX_EXTRA_RULES_LENGTH ? t("errExtraRulesTooLong") : undefined;
+	const rulesError = shownRules.length > MAX_EXTRA_RULES_LENGTH ? t("errExtraRulesTooLong") : undefined;
 
 	const handleSave = async () => {
 		if (!dirty || rulesError !== undefined || action.pending) return;
 		setSaved(false);
 		const res = await action.run((ctx) => edit.set({ extraRules: shownRules.trim() }, ctx));
 		if (res.kind === "done") {
-			setDraftRules(undefined);
+			onDraftChange(undefined);
 			setSaved(true);
 		}
 	};
@@ -496,15 +570,7 @@ function ExtraRulesSheet({ extraRules, edit }: { readonly extraRules: string; re
 	return (
 		<Stack align="stretch" gap="small">
 			<Field.Root className={styles.field}>
-				<div className={styles.fieldHeader}>
-					<Field.Label>{t("fieldExtraRules")}</Field.Label>
-					<span
-						className={styles.charCount}
-						data-over={shownRules.length > MAX_EXTRA_RULES_LENGTH ? "true" : "false"}
-					>
-						{shownRules.length}/{MAX_EXTRA_RULES_LENGTH}
-					</span>
-				</div>
+				<FieldLabelWithCount label={t("fieldExtraRules")} length={shownRules.length} max={MAX_EXTRA_RULES_LENGTH} />
 				<TextArea
 					autoFocus
 					disabled={action.pending}
@@ -514,7 +580,7 @@ function ExtraRulesSheet({ extraRules, edit }: { readonly extraRules: string; re
 					value={shownRules}
 					onValueChange={(value: string) => {
 						setSaved(false);
-						setDraftRules(value === extraRules ? undefined : value);
+						onDraftChange(value === extraRules ? undefined : value);
 					}}
 				/>
 			</Field.Root>
@@ -536,12 +602,18 @@ function ExtraRulesSheet({ extraRules, edit }: { readonly extraRules: string; re
 function SettingsLaneSheet({
 	laneId,
 	lane,
+	draft,
+	onDraftToolsChange,
+	onDraftPromptChange,
 	workspace,
 	models,
 	edit,
 }: {
 	readonly laneId: LaneId;
 	readonly lane: LaneConfig;
+	readonly draft?: LaneDraft;
+	readonly onDraftToolsChange: (value: string | undefined) => void;
+	readonly onDraftPromptChange: (value: string | undefined) => void;
 	readonly workspace: WorkspaceId;
 	readonly models: readonly ProviderRows[] | undefined;
 	readonly edit: ConfigEdit | undefined;
@@ -557,6 +629,10 @@ function SettingsLaneSheet({
 		<LaneSheet
 			laneId={laneId}
 			lane={lane}
+			draftTools={draft?.tools}
+			draftPrompt={draft?.prompt}
+			onDraftToolsChange={onDraftToolsChange}
+			onDraftPromptChange={onDraftPromptChange}
 			workspace={workspace}
 			models={models}
 			canEdit={edit !== undefined}
@@ -570,6 +646,10 @@ function SettingsLaneSheet({
 function LaneSheet({
 	laneId,
 	lane,
+	draftTools: propDraftTools,
+	draftPrompt: propDraftPrompt,
+	onDraftToolsChange,
+	onDraftPromptChange,
 	workspace,
 	models,
 	canEdit,
@@ -580,6 +660,10 @@ function LaneSheet({
 }: {
 	readonly laneId: LaneId;
 	readonly lane: LaneConfig;
+	readonly draftTools?: string;
+	readonly draftPrompt?: string;
+	readonly onDraftToolsChange?: (value: string | undefined) => void;
+	readonly onDraftPromptChange?: (value: string | undefined) => void;
 	readonly workspace: WorkspaceId;
 	readonly models: readonly ProviderRows[] | undefined;
 	readonly canEdit: boolean;
@@ -590,15 +674,18 @@ function LaneSheet({
 }) {
 	const { t } = useMessages(messages);
 	const toolsString = lane.tools.join(", ");
-	const [draftTools, setDraftTools] = useState<string>();
-	const [draftPrompt, setDraftPrompt] = useState<string>();
+	const [localDraftTools, setLocalDraftTools] = useState<string>();
+	const [localDraftPrompt, setLocalDraftPrompt] = useState<string>();
+	const draftTools = onDraftToolsChange !== undefined ? propDraftTools : localDraftTools;
+	const draftPrompt = onDraftPromptChange !== undefined ? propDraftPrompt : localDraftPrompt;
+	const setDraftTools = onDraftToolsChange ?? setLocalDraftTools;
+	const setDraftPrompt = onDraftPromptChange ?? setLocalDraftPrompt;
 	const nextFallbackIdRef = useRef(lane.fallbacks.length + 1);
 	const pendingRemovedIndexRef = useRef<number | null>(null);
-	const [fallbackIds, setFallbackIds] = useState<number[]>(() => lane.fallbacks.map((_, i) => i + 1));
+	const fallbackIdsRef = useRef<number[]>(lane.fallbacks.map((_, i) => i + 1));
 
-	let resolvedFallbackIds = fallbackIds;
-	if (resolvedFallbackIds.length !== lane.fallbacks.length) {
-		let next = [...resolvedFallbackIds];
+	if (fallbackIdsRef.current.length !== lane.fallbacks.length) {
+		let next = [...fallbackIdsRef.current];
 		if (next.length > lane.fallbacks.length) {
 			const removedAt = pendingRemovedIndexRef.current;
 			if (removedAt !== null && removedAt >= 0 && removedAt < next.length) {
@@ -612,9 +699,9 @@ function LaneSheet({
 		while (next.length < lane.fallbacks.length) {
 			next.push(nextFallbackIdRef.current++);
 		}
-		resolvedFallbackIds = next;
-		setFallbackIds(next);
+		fallbackIdsRef.current = next;
 	}
+	const resolvedFallbackIds = fallbackIdsRef.current;
 
 	const shownTools = draftTools ?? toolsString;
 	const shownPrompt = draftPrompt ?? lane.prompt;
@@ -628,7 +715,7 @@ function LaneSheet({
 			: parsedTools.some((tool) => tool.length > MAX_LANE_TOOL_LENGTH)
 				? t("errLaneToolTooLong")
 				: undefined;
-	const promptError = shownPrompt.trim().length > MAX_LANE_PROMPT_LENGTH ? t("errLanePromptTooLong") : undefined;
+	const promptError = shownPrompt.length > MAX_LANE_PROMPT_LENGTH ? t("errLanePromptTooLong") : undefined;
 	const validationError = toolsError ?? promptError;
 	const pickersEnabled = canEdit && !pending;
 
@@ -730,15 +817,7 @@ function LaneSheet({
 				/>
 			</Field.Root>
 			<Field.Root className={styles.field}>
-				<div className={styles.fieldHeader}>
-					<Field.Label>{t("lanePrompt")}</Field.Label>
-					<span
-						className={styles.charCount}
-						data-over={shownPrompt.length > MAX_LANE_PROMPT_LENGTH ? "true" : "false"}
-					>
-						{shownPrompt.length}/{MAX_LANE_PROMPT_LENGTH}
-					</span>
-				</div>
+				<FieldLabelWithCount label={t("lanePrompt")} length={shownPrompt.length} max={MAX_LANE_PROMPT_LENGTH} />
 				<TextArea
 					disabled={!canEdit || pending}
 					maxLength={MAX_LANE_PROMPT_LENGTH}

@@ -74,28 +74,23 @@ function recordBeforeToolAudit(
 	reason?: string,
 ): void {
 	const store = getAuditStore();
-	if (decision === "block") {
-		store.blocked += 1;
-	} else {
-		store.allowed += 1;
-	}
+	const key = decision === "block" ? "blocked" : "allowed";
+	store[key] += 1;
 	const entry = store.byTool[toolName] ?? { allowed: 0, blocked: 0 };
-	if (decision === "block") {
-		entry.blocked += 1;
-	} else {
-		entry.allowed += 1;
-	}
+	entry[key] += 1;
 	store.byTool[toolName] = entry;
-	console.info(
-		JSON.stringify({
-			plugin: "binho.oh-my-roam",
-			event: "beforeTool",
-			decision,
-			tool: toolName,
-			conversationId: convId,
-			...(reason !== undefined ? { reason } : {}),
-		}),
-	);
+	if (decision === "block" || process.env.OH_MY_ROAM_AUDIT_LOG === "all") {
+		console.info(
+			JSON.stringify({
+				plugin: "binho.oh-my-roam",
+				event: "beforeTool",
+				decision,
+				tool: toolName,
+				conversationId: convId,
+				...(reason !== undefined ? { reason } : {}),
+			}),
+		);
+	}
 }
 
 /**

@@ -41,7 +41,6 @@ const READ_ONLY_SIMPLE = new Set([
 	"diff",
 	"nl",
 	"true",
-	"false",
 ]);
 
 const READ_ONLY_TERMINAL_TOOLS = new Set([
@@ -53,8 +52,6 @@ const READ_ONLY_TERMINAL_TOOLS = new Set([
 const GIT_TAG_BOOL_FLAGS = new Set([
 	"-l",
 	"--list",
-	"-v",
-	"--verify",
 	"--color",
 	"--no-color",
 	"--column",
@@ -700,8 +697,8 @@ function isReadOnlyGitTag(args: string[]): boolean {
 				}
 				continue;
 			}
-			if (GIT_TAG_BOOL_FLAGS.has(tok) || /^-[lvi]+$/.test(tok)) {
-				if (tok === "-l" || tok === "--list" || (/^-[lvi]+$/.test(tok) && tok.includes("l"))) {
+			if (GIT_TAG_BOOL_FLAGS.has(tok) || /^-[li]+$/.test(tok)) {
+				if (tok === "-l" || tok === "--list" || (/^-[li]+$/.test(tok) && tok.includes("l"))) {
 					hasListFlag = true;
 				}
 				continue;
@@ -710,21 +707,18 @@ function isReadOnlyGitTag(args: string[]): boolean {
 		}
 		if (!hasListFlag) return false;
 	}
-	return true;
+	return hasListFlag;
 }
 
 function isReadOnlyGitStash(args: string[]): boolean {
 	if (args.length === 0) return false;
-	const action = args[0]!;
-	if (action !== "list" && action !== "show") return false;
+	if (args[0] !== "list") return false;
 	return !hasMutatingFlagBeforeDoubleDash(args.slice(1), (tok) => tok === "--output" || tok.startsWith("--output="));
 }
 
 function isReadOnlyGitRemote(args: string[]): boolean {
-	if (args.length === 0) return true;
-	const first = args[0]!;
-	if (first === "-v" || first === "--verbose") return args.length === 1;
-	return first === "show" || first === "get-url";
+	if (args.length !== 1) return false;
+	return args[0] === "-v" || args[0] === "--verbose";
 }
 
 function hasMutatingFlagBeforeDoubleDash(args: string[], predicate: (tok: string) => boolean): boolean {

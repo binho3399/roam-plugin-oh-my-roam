@@ -134,7 +134,7 @@ it("classifies read-only vs mutating shell commands accurately", () => {
 	assert.equal(isReadOnlyShellCommand(""), false);
 	assert.equal(isReadOnlyShellCommand("   \t\n  "), false);
 
-	// P0.1: common safe read-only commands (echo, printf, date, lsof, jq, diff, nl, true, false)
+	// P0.1: common safe read-only commands (echo, printf, date, lsof, jq, diff, nl, true)
 	assert.equal(isReadOnlyShellCommand('echo "hello"'), true);
 	assert.equal(isReadOnlyShellCommand('printf "%s\n" foo'), true);
 	assert.equal(isReadOnlyShellCommand('printf "%s" foo > out.txt'), false);
@@ -151,28 +151,31 @@ it("classifies read-only vs mutating shell commands accurately", () => {
 	assert.equal(isReadOnlyShellCommand("nl -ba policy.ts | head -n 20"), true);
 	assert.equal(isReadOnlyShellCommand("rg foo src || true"), true);
 	assert.equal(isReadOnlyShellCommand("git status && true"), true);
-	assert.equal(isReadOnlyShellCommand("false"), true);
+	assert.equal(isReadOnlyShellCommand("false"), false);
 
-	// P0.1: git stash list, git tag -l/--list/bare, git remote -v/show/get-url vs mutating forms
+	// P0.1: git stash list, git tag -l/--list, git remote -v/--verbose vs non-listed/mutating forms
 	assert.equal(isReadOnlyShellCommand("git stash list"), true);
-	assert.equal(isReadOnlyShellCommand("git stash show"), true);
+	assert.equal(isReadOnlyShellCommand("git stash show"), false);
 	assert.equal(isReadOnlyShellCommand("git stash"), false);
 	assert.equal(isReadOnlyShellCommand("git stash push -m wip"), false);
 	assert.equal(isReadOnlyShellCommand("git stash pop"), false);
 	assert.equal(isReadOnlyShellCommand("git stash drop"), false);
 	assert.equal(isReadOnlyShellCommand("git stash apply"), false);
 	assert.equal(isReadOnlyShellCommand("git stash clear"), false);
-	assert.equal(isReadOnlyShellCommand("git tag"), true);
+	assert.equal(isReadOnlyShellCommand("git tag"), false);
 	assert.equal(isReadOnlyShellCommand("git tag -l"), true);
 	assert.equal(isReadOnlyShellCommand("git tag --list 'v*'"), true);
 	assert.equal(isReadOnlyShellCommand("git tag -l --sort=-v:refname"), true);
+	assert.equal(isReadOnlyShellCommand("git tag -v v1.0.0"), false);
+	assert.equal(isReadOnlyShellCommand("git tag --verify v1.0.0"), false);
 	assert.equal(isReadOnlyShellCommand("git tag v1.0.0"), false);
 	assert.equal(isReadOnlyShellCommand("git tag -a v1.0.0 -m release"), false);
 	assert.equal(isReadOnlyShellCommand("git tag -d v1.0.0"), false);
-	assert.equal(isReadOnlyShellCommand("git remote"), true);
+	assert.equal(isReadOnlyShellCommand("git remote"), false);
 	assert.equal(isReadOnlyShellCommand("git remote -v"), true);
-	assert.equal(isReadOnlyShellCommand("git remote show origin"), true);
-	assert.equal(isReadOnlyShellCommand("git remote get-url origin"), true);
+	assert.equal(isReadOnlyShellCommand("git remote --verbose"), true);
+	assert.equal(isReadOnlyShellCommand("git remote show origin"), false);
+	assert.equal(isReadOnlyShellCommand("git remote get-url origin"), false);
 	assert.equal(isReadOnlyShellCommand("git remote add upstream https://example.com/repo.git"), false);
 	assert.equal(isReadOnlyShellCommand("git remote set-url origin https://example.com/repo.git"), false);
 	assert.equal(isReadOnlyShellCommand("git remote remove origin"), false);

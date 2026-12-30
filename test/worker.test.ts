@@ -465,7 +465,7 @@ it("blocks nested tools.write and mutating tools.bash invoked from codemode via 
 	}
 });
 
-it("records beforeTool allow and block decisions in audit stats and structured logs", async () => {
+it("records beforeTool allow and block decisions in audit stats and logs blocks by default", async () => {
 	resetBeforeToolAuditStats();
 	await makeConfig({
 		enabled: true,
@@ -474,8 +474,21 @@ it("records beforeTool allow and block decisions in audit stats and structured l
 		allowReadCommands: true,
 	});
 
+	const parseAuditLogs = (lines: string[]) =>
+		lines
+			.map((line) => {
+				try {
+					return JSON.parse(line) as Record<string, unknown>;
+				} catch {
+					return null;
+				}
+			})
+			.filter((entry): entry is Record<string, unknown> => entry !== null && entry.plugin === "binho.oh-my-roam");
+
 	const logged: string[] = [];
 	const origInfo = console.info;
+	const origEnv = process.env.OH_MY_ROAM_AUDIT_LOG;
+	delete process.env.OH_MY_ROAM_AUDIT_LOG;
 	console.info = (...args: unknown[]) => {
 		logged.push(args.map(String).join(" "));
 	};
@@ -484,28 +497,32 @@ it("records beforeTool allow and block decisions in audit stats and structured l
 		await invoke(ROOT_CONVERSATION_ID, "write", { path: "a.ts", content: "x" });
 		await invoke(ROOT_CONVERSATION_ID, "bash", { command: "git status" });
 		await invoke(SUBAGENT_CONVERSATION_ID, "write", { path: "b.ts", content: "y" });
+
+		const stats = getBeforeToolAuditStats();
+		assert.equal(stats.blocked, 1);
+		assert.equal(stats.allowed, 1);
+		assert.deepEqual(stats.byTool.write, { allowed: 0, blocked: 1 });
+		assert.deepEqual(stats.byTool.bash, { allowed: 1, blocked: 0 });
+
+		const defaultLogs = parseAuditLogs(logged);
+		assert.equal(defaultLogs.length, 1);
+		assert.equal(defaultLogs[0]?.decision, "block");
+		assert.equal(defaultLogs[0]?.tool, "write");
+
+		// Opt-in verbose audit logging emits allow events too
+		logged.length = 0;
+		process.env.OH_MY_ROAM_AUDIT_LOG = "all";
+		await invoke(ROOT_CONVERSATION_ID, "bash", { command: "git status" });
+		const allLogs = parseAuditLogs(logged);
+		assert.equal(allLogs.length, 1);
+		assert.equal(allLogs[0]?.decision, "allow");
+		assert.equal(allLogs[0]?.tool, "bash");
 	} finally {
 		console.info = origInfo;
+		if (origEnv === undefined) {
+			delete process.env.OH_MY_ROAM_AUDIT_LOG;
+		} else {
+			process.env.OH_MY_ROAM_AUDIT_LOG = origEnv;
+		}
 	}
-
-	const stats = getBeforeToolAuditStats();
-	assert.equal(stats.blocked, 1);
-	assert.equal(stats.allowed, 1);
-	assert.deepEqual(stats.byTool.write, { allowed: 0, blocked: 1 });
-	assert.deepEqual(stats.byTool.bash, { allowed: 1, blocked: 0 });
-
-	const parsedLogs = logged
-		.map((line) => {
-			try {
-				return JSON.parse(line) as Record<string, unknown>;
-			} catch {
-				return null;
-			}
-		})
-		.filter((entry): entry is Record<string, unknown> => entry !== null && entry.plugin === "binho.oh-my-roam");
-	assert.equal(parsedLogs.length, 2);
-	assert.equal(parsedLogs[0]?.decision, "block");
-	assert.equal(parsedLogs[0]?.tool, "write");
-	assert.equal(parsedLogs[1]?.decision, "allow");
-	assert.equal(parsedLogs[1]?.tool, "bash");
 });

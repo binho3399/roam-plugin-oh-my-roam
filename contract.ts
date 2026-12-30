@@ -23,6 +23,10 @@ import { ohMyRoamPlugin } from "./plugin.ts";
 export { messages } from "./messages.ts";
 
 export const MAX_FALLBACKS = 5;
+export const MAX_EXTRA_RULES_LENGTH = 2000;
+export const MAX_LANE_PROMPT_LENGTH = 2000;
+export const MAX_LANE_TOOLS = 40;
+export const MAX_LANE_TOOL_LENGTH = 120;
 
 export const EnforcementLevel = oneOf("instruct", "guard", "block");
 export type EnforcementLevel = Static<typeof EnforcementLevel>;
@@ -43,16 +47,16 @@ export type ModelChoiceOrNull = Static<typeof ModelChoiceOrNull>;
 export const LaneConfig = obj({
 	model: ModelChoiceOrNull,
 	fallbacks: arr(ModelChoice, { max: MAX_FALLBACKS }),
-	tools: arr(str({ min: 1, max: 120 }), { max: 40 }),
-	prompt: str({ max: 2000 }),
+	tools: arr(str({ min: 1, max: MAX_LANE_TOOL_LENGTH }), { max: MAX_LANE_TOOLS }),
+	prompt: str({ max: MAX_LANE_PROMPT_LENGTH }),
 });
 export type LaneConfig = Static<typeof LaneConfig>;
 
 export const LaneConfigPatch = obj({
 	model: opt(ModelChoiceOrNull),
 	fallbacks: opt(arr(ModelChoice, { max: MAX_FALLBACKS })),
-	tools: opt(arr(str({ min: 1, max: 120 }), { max: 40 })),
-	prompt: opt(str({ max: 2000 })),
+	tools: opt(arr(str({ min: 1, max: MAX_LANE_TOOL_LENGTH }), { max: MAX_LANE_TOOLS })),
+	prompt: opt(str({ max: MAX_LANE_PROMPT_LENGTH })),
 });
 export type LaneConfigPatch = Static<typeof LaneConfigPatch>;
 
@@ -80,7 +84,7 @@ export const OH_MY_ROAM_FIELDS = {
 	contractPreset: ContractPreset,
 	modelPolicy: ModelPolicy,
 	allowReadCommands: bool(),
-	extraRules: str({ max: 2000 }),
+	extraRules: str({ max: MAX_EXTRA_RULES_LENGTH }),
 	lanes: LanesConfig,
 };
 
@@ -93,7 +97,7 @@ export const OhMyRoamPatch = obj({
 	contractPreset: opt(ContractPreset),
 	modelPolicy: opt(ModelPolicy),
 	allowReadCommands: opt(bool()),
-	extraRules: opt(str({ max: 2000 })),
+	extraRules: opt(str({ max: MAX_EXTRA_RULES_LENGTH })),
 	lanes: opt(LanesPatch),
 });
 export type OhMyRoamPatch = Static<typeof OhMyRoamPatch>;

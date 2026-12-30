@@ -2,7 +2,7 @@
 
 ### Added
 
-- Structured `beforeTool` allow/block audit logging and in-memory audit counters (`getBeforeToolAuditStats`, `resetBeforeToolAuditStats`) in `worker.ts`.
+- Structured `beforeTool` audit logging (logging blocked calls by default, with `OH_MY_ROAM_AUDIT_LOG=all` to also log allowed calls) and in-memory allow/block audit counters (`getBeforeToolAuditStats`, `resetBeforeToolAuditStats`) in `worker.ts`.
 - Compact enforcement badge on the composer footer trigger when enabled, plus a quick **Open settings** action in the composer status popover.
 - Client-side length and count validation with live character counters in `OhMyRoamMake` and `OhMyRoamSettings` matching server contract limits (`extraRules` max 2,000 chars, lane `prompt` max 2,000 chars, lane `tools` max 40 items / 120 chars each).
 - Expanded unit, worker, server, and browser component test suites covering shell parsing, terminal tool guards, pinned-model enforcement, `OhMyRoamMake`, fallback CRUD, client validation, and composer popover states.
@@ -10,7 +10,7 @@
 ### Fixed
 
 - Scoped pre-load fail-closed guard enforcement in `worker.ts` to `ROOT_CONVERSATION_ID` before `SessionSettings` loads so subagents are not blocked at startup.
-- Expanded read-only shell classification in `policy.ts` (`echo`, `printf`, `date`, `lsof`, `jq`, `diff`, `nl`, `true`, `false`, `git tag -l`, `git stash list/show`, `git remote -v/show/get-url`, multiline commands/comments, `/dev/null` redirections), rejected empty commands, and classified `pi__terminals__tools__*` calls.
+- Expanded read-only shell classification in `policy.ts` (`echo`, `printf`, `date`, `lsof`, `jq`, `diff`, `nl`, `true`, `git tag -l/--list`, `git stash list`, `git remote -v/--verbose`, multiline commands/comments, `/dev/null` redirections), rejected empty commands, and classified `pi__terminals__tools__*` calls.
 - Closed pinned-model bypasses in `policy.ts` for subagent updates and non-lane-prefixed subagent names.
 - Fixed composer popover **Read-only shell** status to show **Allowed** under `instruct` and **Blocked** under `delegate-only` with `guard`/`block`.
 - Fixed composer toggle remaining disabled when no parent config is visible (e.g., hidden in a parent workspace) so editors can create a session-level config directly.
