@@ -2,7 +2,7 @@
 
 ### Added
 
-- Structured `beforeTool` audit logging in `worker.ts` with running allow/block `totals` (logging blocked calls by default, with `OH_MY_ROAM_AUDIT_LOG=all` to also log allowed calls).
+- Structured `beforeTool` audit logging in `audit.ts` (invoked from `worker.ts`) with running allow/block `totals` (logging blocked calls by default, with `OH_MY_ROAM_AUDIT_LOG=all` to also log allowed calls).
 - Compact enforcement badge on the composer footer trigger when enabled, plus a quick **Open settings** action in the composer status popover.
 - Client-side length and count validation with live character counters in `OhMyRoamMake` and `OhMyRoamSettings` matching server contract limits (`extraRules` max 2,000 chars, lane `prompt` max 2,000 chars, lane `tools` max 40 items / 120 chars each).
 - Expanded unit, worker, server, and browser component test suites covering shell parsing, terminal tool guards, pinned-model enforcement, `OhMyRoamMake`, fallback CRUD, client validation, and composer popover states.

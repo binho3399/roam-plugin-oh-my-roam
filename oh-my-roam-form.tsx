@@ -64,6 +64,54 @@ type LaneDraft = {
 	readonly prompt?: string;
 };
 
+type LaneDraftField = keyof LaneDraft;
+
+type RowOp = { readonly kind: "add" } | { readonly kind: "remove"; readonly index: number };
+
+function applyRowOp(prev: number[], op: RowOp, nextId: () => number): number[] {
+	return op.kind === "add" ? [...prev, nextId()] : prev.filter((_, i) => i !== op.index);
+}
+
+function useStableRowIds(count: number) {
+	const nextIdRef = useRef(count + 1);
+	const pendingOpRef = useRef<RowOp | null>(null);
+	const [ids, setIds] = useState<number[]>(() => Array.from({ length: count }, (_, i) => i + 1));
+
+	useEffect(() => {
+		setIds((prev) => {
+			if (prev.length === count) return prev;
+			const pendingOp = pendingOpRef.current;
+			if (
+				pendingOp !== null &&
+				((pendingOp.kind === "add" && count === prev.length + 1) ||
+					(pendingOp.kind === "remove" && count === prev.length - 1))
+			) {
+				pendingOpRef.current = null;
+				return applyRowOp(prev, pendingOp, () => nextIdRef.current++);
+			}
+			if (prev.length > count) return prev.slice(0, count);
+			const next = [...prev];
+			while (next.length < count) {
+				next.push(nextIdRef.current++);
+			}
+			return next;
+		});
+	}, [count]);
+
+	const runWithOp = async (op: RowOp, action: () => Promise<boolean> | boolean) => {
+		pendingOpRef.current = op;
+		const ok = await action();
+		if (pendingOpRef.current !== null) {
+			pendingOpRef.current = null;
+			if (ok !== false) {
+				setIds((prev) => applyRowOp(prev, op, () => nextIdRef.current++));
+			}
+		}
+	};
+
+	return { ids, runWithOp };
+}
+
 type LaneValidationErrorKey = "errLaneToolsTooMany" | "errLaneToolTooLong" | "errLanePromptTooLong";
 
 function getLaneValidationError(tools: readonly string[], prompt: string): LaneValidationErrorKey | undefined {
@@ -80,7 +128,7 @@ function getExtraRulesError(value: string, t: (key: "errExtraRulesTooLong") => s
 function useLaneDrafts() {
 	const [laneDrafts, setLaneDrafts] = useState<Partial<Record<LaneId, LaneDraft>>>({});
 
-	const setLaneDraftField = (laneId: LaneId, field: "tools" | "prompt", value: string | undefined) => {
+	const setLaneDraftField = (laneId: LaneId, field: LaneDraftField, value: string | undefined) => {
 		setLaneDrafts((prev) => {
 			const current = prev[laneId];
 			const nextDraft: LaneDraft = {
@@ -609,38 +657,36 @@ function ExtraRulesSheet({
 	);
 }
 
-function SettingsLaneSheet({
-	laneId,
-	lane,
-	draft,
-	onDraftChange,
-	workspace,
-	models,
-	edit,
-}: {
+type LaneSheetProps = {
 	readonly laneId: LaneId;
 	readonly lane: LaneConfig;
 	readonly draft: LaneDraft | undefined;
-	readonly onDraftChange: (field: "tools" | "prompt", value: string | undefined) => void;
+	readonly onDraftChange: (field: LaneDraftField, value: string | undefined) => void;
 	readonly workspace: WorkspaceId;
 	readonly models: readonly ProviderRows[] | undefined;
+	readonly canEdit: boolean;
+	readonly pending: boolean;
+	readonly error?: string;
+	readonly autoApplyDetails?: boolean;
+	readonly onUpdate: (patch: LaneConfigPatch) => Promise<boolean> | boolean;
+};
+
+function SettingsLaneSheet({
+	edit,
+	...laneProps
+}: Omit<LaneSheetProps, "canEdit" | "pending" | "error" | "onUpdate" | "autoApplyDetails"> & {
 	readonly edit: ConfigEdit | undefined;
 }) {
 	const action = useAction(edit);
 	const updateLane = async (patch: LaneConfigPatch): Promise<boolean> => {
 		if (edit === undefined) return false;
-		const res = await action.run((ctx) => edit.set({ lanes: { [laneId]: patch } }, ctx));
+		const res = await action.run((ctx) => edit.set({ lanes: { [laneProps.laneId]: patch } }, ctx));
 		return res.kind === "done";
 	};
 
 	return (
 		<LaneSheet
-			laneId={laneId}
-			lane={lane}
-			draft={draft}
-			onDraftChange={onDraftChange}
-			workspace={workspace}
-			models={models}
+			{...laneProps}
 			canEdit={edit !== undefined}
 			pending={action.pending}
 			error={action.error}
@@ -661,49 +707,12 @@ function LaneSheet({
 	error,
 	autoApplyDetails,
 	onUpdate,
-}: {
-	readonly laneId: LaneId;
-	readonly lane: LaneConfig;
-	readonly draft: LaneDraft | undefined;
-	readonly onDraftChange: (field: "tools" | "prompt", value: string | undefined) => void;
-	readonly workspace: WorkspaceId;
-	readonly models: readonly ProviderRows[] | undefined;
-	readonly canEdit: boolean;
-	readonly pending: boolean;
-	readonly error?: string;
-	readonly autoApplyDetails?: boolean;
-	readonly onUpdate: (patch: LaneConfigPatch) => Promise<boolean> | boolean;
-}) {
+}: LaneSheetProps) {
 	const { t } = useMessages(messages);
 	const toolsString = lane.tools.join(", ");
 	const draftTools = draft?.tools;
 	const draftPrompt = draft?.prompt;
-	const nextFallbackIdRef = useRef(lane.fallbacks.length + 1);
-	const pendingFallbackOpRef = useRef<
-		{ readonly kind: "add" } | { readonly kind: "remove"; readonly index: number } | null
-	>(null);
-	const [fallbackIds, setFallbackIds] = useState<number[]>(() => lane.fallbacks.map((_, i) => i + 1));
-
-	useEffect(() => {
-		setFallbackIds((prev) => {
-			if (prev.length === lane.fallbacks.length) return prev;
-			const pendingOp = pendingFallbackOpRef.current;
-			if (pendingOp?.kind === "add" && lane.fallbacks.length === prev.length + 1) {
-				pendingFallbackOpRef.current = null;
-				return [...prev, nextFallbackIdRef.current++];
-			}
-			if (pendingOp?.kind === "remove" && lane.fallbacks.length === prev.length - 1) {
-				pendingFallbackOpRef.current = null;
-				return prev.filter((_, i) => i !== pendingOp.index);
-			}
-			if (prev.length > lane.fallbacks.length) return prev.slice(0, lane.fallbacks.length);
-			const next = [...prev];
-			while (next.length < lane.fallbacks.length) {
-				next.push(nextFallbackIdRef.current++);
-			}
-			return next;
-		});
-	}, [lane.fallbacks.length]);
+	const { ids: fallbackIds, runWithOp: runFallbackOp } = useStableRowIds(lane.fallbacks.length);
 
 	const shownTools = draftTools ?? toolsString;
 	const shownPrompt = draftPrompt ?? lane.prompt;
@@ -728,14 +737,7 @@ function LaneSheet({
 		if (!canEdit || pending || lane.fallbacks.length >= MAX_FALLBACKS) return;
 		const seed: ModelChoice | null = lane.model ?? firstOffered(models);
 		if (seed === null) return;
-		pendingFallbackOpRef.current = { kind: "add" };
-		const ok = await onUpdate({ fallbacks: [...lane.fallbacks, seed] });
-		if (pendingFallbackOpRef.current !== null) {
-			pendingFallbackOpRef.current = null;
-			if (ok !== false) {
-				setFallbackIds((prev) => [...prev, nextFallbackIdRef.current++]);
-			}
-		}
+		await runFallbackOp({ kind: "add" }, () => onUpdate({ fallbacks: [...lane.fallbacks, seed] }));
 	};
 
 	const updateFallback = (index: number, next: ModelChoice) => {
@@ -747,14 +749,9 @@ function LaneSheet({
 
 	const removeFallback = async (index: number) => {
 		if (!canEdit || pending) return;
-		pendingFallbackOpRef.current = { kind: "remove", index };
-		const ok = await onUpdate({ fallbacks: lane.fallbacks.filter((_, i) => i !== index) });
-		if (pendingFallbackOpRef.current !== null) {
-			pendingFallbackOpRef.current = null;
-			if (ok !== false) {
-				setFallbackIds((prev) => prev.filter((_, i) => i !== index));
-			}
-		}
+		await runFallbackOp({ kind: "remove", index }, () =>
+			onUpdate({ fallbacks: lane.fallbacks.filter((_, i) => i !== index) }),
+		);
 	};
 
 	return (

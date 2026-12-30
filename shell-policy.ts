@@ -218,6 +218,12 @@ function matchDevNullTarget(input: string, start: number): number | null {
 	return null;
 }
 
+function consumeDevNullRedirect(input: string, index: number): number | null {
+	let j = index;
+	while (j < input.length && (input[j] === " " || input[j] === "\t")) j += 1;
+	return matchDevNullTarget(input, j);
+}
+
 function isUnsafeDoubleQuotedChar(input: string, index: number): boolean {
 	const ch = input[index];
 	return ch === "`" || (ch === "$" && (input[index + 1] === "(" || input[index + 1] === "{"));
@@ -341,9 +347,7 @@ function parseShellSegments(input: string): string[][] | null {
 			}
 			if (input[i + 1] === ">") {
 				flushToken();
-				let j = i + (input[i + 2] === ">" ? 3 : 2);
-				while (j < n && (input[j] === " " || input[j] === "\t")) j += 1;
-				const after = matchDevNullTarget(input, j);
+				const after = consumeDevNullRedirect(input, i + (input[i + 2] === ">" ? 3 : 2));
 				if (after !== null) {
 					i = after;
 					continue;
@@ -444,8 +448,7 @@ function parseShellSegments(input: string): string[][] | null {
 				}
 				return null;
 			}
-			while (j < n && (input[j] === " " || input[j] === "\t")) j += 1;
-			const after = matchDevNullTarget(input, j);
+			const after = consumeDevNullRedirect(input, j);
 			if (after !== null) {
 				i = after;
 				continue;
@@ -599,6 +602,52 @@ function isReadOnlySed(args: string[]): boolean {
 	return !scripts.some((script) => hasMutatingSedScript(script));
 }
 
+type ReadOnlyFlagScanSpec = {
+	readonly eqPrefixes: readonly string[];
+	readonly valueFlags: ReadonlySet<string>;
+	readonly boolFlags: ReadonlySet<string>;
+	readonly shortClusterPattern: RegExp;
+	readonly onFlag?: (tok: string, nextTok: string | undefined) => "reject" | "consume" | "consume-next" | "unhandled";
+	readonly onBoolFlag?: (tok: string, isShortCluster: boolean) => void;
+	readonly onPositional: (tok: string) => boolean;
+};
+
+function scanReadOnlyFlags(args: string[], spec: ReadOnlyFlagScanSpec): boolean {
+	let endOfOpts = false;
+	for (let i = 0; i < args.length; i += 1) {
+		const tok = args[i] ?? "";
+		if (!endOfOpts && tok === "--") {
+			endOfOpts = true;
+			continue;
+		}
+		if (!endOfOpts && tok.startsWith("-")) {
+			if (spec.onFlag !== undefined) {
+				const handled = spec.onFlag(tok, args[i + 1]);
+				if (handled === "reject") return false;
+				if (handled === "consume") continue;
+				if (handled === "consume-next") {
+					i += 1;
+					continue;
+				}
+			}
+			if (spec.eqPrefixes.some((prefix) => tok.startsWith(prefix))) continue;
+			if (spec.valueFlags.has(tok)) {
+				if (i + 1 >= args.length) return false;
+				i += 1;
+				continue;
+			}
+			const isShortCluster = spec.shortClusterPattern.test(tok);
+			if (spec.boolFlags.has(tok) || isShortCluster) {
+				spec.onBoolFlag?.(tok, isShortCluster);
+				continue;
+			}
+			return false;
+		}
+		if (!spec.onPositional(tok)) return false;
+	}
+	return true;
+}
+
 type GitListSubcommandSpec = {
 	readonly eqPrefixes: readonly string[];
 	readonly valueFlags: ReadonlySet<string>;
@@ -610,38 +659,23 @@ type GitListSubcommandSpec = {
 
 function isReadOnlyGitListSubcommand(args: string[], spec: GitListSubcommandSpec): boolean {
 	let hasListFlag = false;
-	let endOfOpts = false;
-	for (let i = 0; i < args.length; i += 1) {
-		const tok = args[i] ?? "";
-		if (!endOfOpts && tok === "--") {
-			endOfOpts = true;
-			continue;
-		}
-		if (!endOfOpts && tok.startsWith("-")) {
-			if (spec.eqPrefixes.some((prefix) => tok.startsWith(prefix))) continue;
-			if (spec.valueFlags.has(tok)) {
-				if (i + 1 >= args.length) return false;
-				i += 1;
-				continue;
+	const ok = scanReadOnlyFlags(args, {
+		eqPrefixes: spec.eqPrefixes,
+		valueFlags: spec.valueFlags,
+		boolFlags: spec.boolFlags,
+		shortClusterPattern: spec.shortClusterPattern,
+		onFlag: (tok, nextTok) => {
+			if (!spec.optValueFlags.has(tok)) return "unhandled";
+			return nextTok !== undefined && !nextTok.startsWith("-") && !hasListFlag ? "consume-next" : "consume";
+		},
+		onBoolFlag: (tok, isShortCluster) => {
+			if (tok === "-l" || tok === "--list" || (isShortCluster && tok.includes("l"))) {
+				hasListFlag = true;
 			}
-			if (spec.optValueFlags.has(tok)) {
-				if (i + 1 < args.length && !args[i + 1]!.startsWith("-") && !hasListFlag) {
-					i += 1;
-				}
-				continue;
-			}
-			const isShortCluster = spec.shortClusterPattern.test(tok);
-			if (spec.boolFlags.has(tok) || isShortCluster) {
-				if (tok === "-l" || tok === "--list" || (isShortCluster && tok.includes("l"))) {
-					hasListFlag = true;
-				}
-				continue;
-			}
-			return false;
-		}
-		if (!hasListFlag) return false;
-	}
-	return spec.requireListFlag ? hasListFlag : true;
+		},
+		onPositional: () => hasListFlag,
+	});
+	return ok && (spec.requireListFlag ? hasListFlag : true);
 }
 
 function isReadOnlyGitBranch(args: string[]): boolean {
@@ -656,30 +690,18 @@ function isReadOnlyGitBranch(args: string[]): boolean {
 }
 
 function isReadOnlyDate(args: string[]): boolean {
-	let endOfOpts = false;
-	for (let i = 0; i < args.length; i += 1) {
-		const tok = args[i] ?? "";
-		if (!endOfOpts && tok === "--") {
-			endOfOpts = true;
-			continue;
-		}
-		if (!endOfOpts && tok.startsWith("-") && tok.length > 1) {
-			if (tok === "-s" || tok.startsWith("-s") || (tok.startsWith("--") && "--set".startsWith(tok.split("=")[0]!))) {
-				return false;
-			}
-			if (DATE_EQ_PREFIXES.some((prefix) => tok.startsWith(prefix))) continue;
-			if (DATE_VALUE_FLAGS.has(tok)) {
-				if (i + 1 >= args.length) return false;
-				i += 1;
-				continue;
-			}
-			if (DATE_BOOL_FLAGS.has(tok) || /^-[uRI]+$/.test(tok)) continue;
-			return false;
-		}
+	return scanReadOnlyFlags(args, {
+		eqPrefixes: DATE_EQ_PREFIXES,
+		valueFlags: DATE_VALUE_FLAGS,
+		boolFlags: DATE_BOOL_FLAGS,
+		shortClusterPattern: /^-[uRI]+$/,
+		onFlag: (tok) =>
+			tok === "-s" || tok.startsWith("-s") || (tok.startsWith("--") && "--set".startsWith(tok.split("=")[0]!))
+				? "reject"
+				: "unhandled",
 		// Positional operand must be a format string starting with '+'; otherwise date attempts to set system time.
-		if (!tok.startsWith("+")) return false;
-	}
-	return true;
+		onPositional: (tok) => tok.startsWith("+"),
+	});
 }
 
 function isReadOnlyGitTag(args: string[]): boolean {

@@ -16,6 +16,7 @@ import {
 	SessionSettings,
 	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
+import { type BeforeToolAuditTotals, recordBeforeToolAudit } from "./audit.ts";
 import {
 	LANE_IDS,
 	LaneId,
@@ -26,30 +27,6 @@ import {
 } from "./contract.ts";
 import { ohMyRoamPlugin } from "./plugin.ts";
 import { buildOhMyRoamPrompt, isDirectWorkBlocked, isSpawnModelBlocked, resolveLaneConfig } from "./policy.ts";
-
-function recordBeforeToolAudit(
-	totals: { allowed: number; blocked: number },
-	decision: "allow" | "block",
-	toolName: string,
-	convId: ConversationId,
-	reason?: string,
-): void {
-	const key = decision === "block" ? "blocked" : "allowed";
-	totals[key] += 1;
-	if (decision === "block" || process.env.OH_MY_ROAM_AUDIT_LOG === "all") {
-		console.info(
-			JSON.stringify({
-				plugin: "binho.oh-my-roam",
-				event: "beforeTool",
-				decision,
-				tool: toolName,
-				conversationId: convId,
-				totals: { allowed: totals.allowed, blocked: totals.blocked },
-				...(reason !== undefined ? { reason } : {}),
-			}),
-		);
-	}
-}
 
 /**
  * Returns true when guard enforcement should apply to `target`.
@@ -79,7 +56,7 @@ const ResolvedLaneSchema = obj({
 export default defineFacet((host) => {
 	contribute(host, ohMyRoamPlugin.id("orchestrator"), (self) => {
 		const settings = self.registry(SessionSettings);
-		const auditTotals = { allowed: 0, blocked: 0 };
+		const auditTotals: BeforeToolAuditTotals = { allowed: 0, blocked: 0 };
 		thingHarness(self, OhMyRoamConfigKind, (things) => {
 			const nearest = things.at(-1);
 			const read = nearest === undefined ? undefined : withTicks(nearest.ref, "read");

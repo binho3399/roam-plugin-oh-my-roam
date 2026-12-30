@@ -24,6 +24,32 @@ function isButtonDisabled(btn: HTMLButtonElement): boolean {
 	return btn.disabled || btn.getAttribute("aria-disabled") === "true" || btn.hasAttribute("data-disabled");
 }
 
+async function selectModelThinkingLevel(
+	page: Awaited<ReturnType<typeof componentPage>>,
+	trigger: HTMLElement,
+	level: string,
+): Promise<void> {
+	await page.user.click(trigger);
+	const option = await waitFor(() => {
+		const el = document.querySelector(`[data-providers-level="${level}"]`);
+		assert.ok(el instanceof HTMLElement);
+		return el;
+	});
+	await page.user.click(option);
+}
+
+function hasConfigSetCall(
+	page: Awaited<ReturnType<typeof componentPage>>,
+	predicate: (patch: OhMyRoamPatch | undefined) => boolean,
+): boolean {
+	return page.calls.log.some(
+		(call) =>
+			call.contract === OhMyRoamConfigKind.contract.name &&
+			call.method === "set" &&
+			predicate(call.args[0] as OhMyRoamPatch | undefined),
+	);
+}
+
 it("toggles enabled and edits extraRules and a lane in OhMyRoamSettings", async () => {
 	const page = await componentPage();
 	const config = await page.make(OhMyRoamConfigKind, {
@@ -616,26 +642,16 @@ it("updates primary and fallback models via ModelPicker in OhMyRoamSettings", as
 	assert.equal(getThinkingTriggers().length, 2);
 
 	// Change primary model choice via ModelPicker
-	await page.user.click(getThinkingTriggers()[0]!);
-	const highOption = await waitFor(() => {
-		const el = document.querySelector('[data-providers-level="high"]');
-		assert.ok(el instanceof HTMLElement);
-		return el;
-	});
-	await page.user.click(highOption);
+	await selectModelThinkingLevel(page, getThinkingTriggers()[0]!, "high");
 
 	await waitFor(() => {
-		const setCalls = page.calls.log.filter(
-			(call) => call.contract === OhMyRoamConfigKind.contract.name && call.method === "set",
-		);
 		assert.ok(
-			setCalls.some((call) => {
-				const patch = call.args[0] as OhMyRoamPatch | undefined;
-				return (
+			hasConfigSetCall(
+				page,
+				(patch) =>
 					patch?.lanes?.fixer?.model?.model === primaryModel.model &&
-					patch?.lanes?.fixer?.model?.thinking === "high"
-				);
-			}),
+					patch?.lanes?.fixer?.model?.thinking === "high",
+			),
 		);
 		const triggers = getThinkingTriggers();
 		assert.equal(triggers.length, 2);
@@ -645,21 +661,11 @@ it("updates primary and fallback models via ModelPicker in OhMyRoamSettings", as
 	// Change fallback model choice via ModelPicker and verify row ID is preserved
 	const fallbackRowIdBefore = laneRoot.querySelector("[data-fallback-row]")?.getAttribute("data-fallback-row");
 	assert.ok(fallbackRowIdBefore);
-	await page.user.click(getThinkingTriggers()[1]!);
-	const lowOption = await waitFor(() => {
-		const el = document.querySelector('[data-providers-level="low"]');
-		assert.ok(el instanceof HTMLElement);
-		return el;
-	});
-	await page.user.click(lowOption);
+	await selectModelThinkingLevel(page, getThinkingTriggers()[1]!, "low");
 
 	await waitFor(() => {
-		const setCalls = page.calls.log.filter(
-			(call) => call.contract === OhMyRoamConfigKind.contract.name && call.method === "set",
-		);
 		assert.ok(
-			setCalls.some((call) => {
-				const patch = call.args[0] as OhMyRoamPatch | undefined;
+			hasConfigSetCall(page, (patch) => {
 				const updated = patch?.lanes?.fixer?.fallbacks?.[0];
 				return updated?.model === fallbackModel.model && updated?.thinking === "low";
 			}),
