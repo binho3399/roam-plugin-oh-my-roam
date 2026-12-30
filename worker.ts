@@ -27,58 +27,15 @@ import {
 import { ohMyRoamPlugin } from "./plugin.ts";
 import { buildOhMyRoamPrompt, isDirectWorkBlocked, isSpawnModelBlocked, resolveLaneConfig } from "./policy.ts";
 
-export type BeforeToolAuditStats = {
-	allowed: number;
-	blocked: number;
-	byTool: Record<string, { allowed: number; blocked: number }>;
-};
-
-const AUDIT_STATS_KEY = Symbol.for("binho.oh-my-roam.beforeToolAudit");
-
-function getAuditStore(): BeforeToolAuditStats {
-	const g = globalThis as Record<symbol, BeforeToolAuditStats | undefined>;
-	let store = g[AUDIT_STATS_KEY];
-	if (store === undefined) {
-		store = { allowed: 0, blocked: 0, byTool: {} };
-		g[AUDIT_STATS_KEY] = store;
-	}
-	return store;
-}
-
-/** Returns a snapshot of `beforeTool` allow/block counts recorded by this worker. */
-export function getBeforeToolAuditStats(): BeforeToolAuditStats {
-	const store = getAuditStore();
-	const byTool: Record<string, { allowed: number; blocked: number }> = {};
-	for (const [tool, counts] of Object.entries(store.byTool)) {
-		byTool[tool] = { ...counts };
-	}
-	return {
-		allowed: store.allowed,
-		blocked: store.blocked,
-		byTool,
-	};
-}
-
-/** Resets in-memory `beforeTool` audit counters (intended for tests). */
-export function resetBeforeToolAuditStats(): void {
-	const store = getAuditStore();
-	store.allowed = 0;
-	store.blocked = 0;
-	store.byTool = {};
-}
-
 function recordBeforeToolAudit(
+	totals: { allowed: number; blocked: number },
 	decision: "allow" | "block",
 	toolName: string,
 	convId: ConversationId,
 	reason?: string,
 ): void {
-	const store = getAuditStore();
 	const key = decision === "block" ? "blocked" : "allowed";
-	store[key] += 1;
-	const entry = store.byTool[toolName] ?? { allowed: 0, blocked: 0 };
-	entry[key] += 1;
-	store.byTool[toolName] = entry;
+	totals[key] += 1;
 	if (decision === "block" || process.env.OH_MY_ROAM_AUDIT_LOG === "all") {
 		console.info(
 			JSON.stringify({
@@ -87,6 +44,7 @@ function recordBeforeToolAudit(
 				decision,
 				tool: toolName,
 				conversationId: convId,
+				totals: { allowed: totals.allowed, blocked: totals.blocked },
 				...(reason !== undefined ? { reason } : {}),
 			}),
 		);
@@ -121,6 +79,7 @@ const ResolvedLaneSchema = obj({
 export default defineFacet((host) => {
 	contribute(host, ohMyRoamPlugin.id("orchestrator"), (self) => {
 		const settings = self.registry(SessionSettings);
+		const auditTotals = { allowed: 0, blocked: 0 };
 		thingHarness(self, OhMyRoamConfigKind, (things) => {
 			const nearest = things.at(-1);
 			const read = nearest === undefined ? undefined : withTicks(nearest.ref, "read");
@@ -178,31 +137,20 @@ export default defineFacet((host) => {
 						if (!cfg.enabled) return undefined;
 						if (!shouldEnforceForConversation(api.conversationId, settings.value)) return undefined;
 						const args = (call.arguments ?? {}) as Record<string, unknown>;
-						const directBlock = isDirectWorkBlocked(call.name, args, cfg);
-						if (directBlock !== undefined) {
-							recordBeforeToolAudit("block", call.name, api.conversationId, directBlock);
-							return { block: directBlock };
+						const checkSpawnModel =
+							call.name === "pi__subagents__tools__spawn" ||
+							(call.name === "pi__subagents__tools__update" &&
+								cfg.modelPolicy === "pinned" &&
+								"model" in args &&
+								args.model !== undefined);
+						const block =
+							isDirectWorkBlocked(call.name, args, cfg) ??
+							(checkSpawnModel ? isSpawnModelBlocked(args, cfg) : undefined);
+						if (block !== undefined) {
+							recordBeforeToolAudit(auditTotals, "block", call.name, api.conversationId, block);
+							return { block };
 						}
-						if (call.name === "pi__subagents__tools__spawn") {
-							const spawnBlock = isSpawnModelBlocked(args, cfg);
-							if (spawnBlock !== undefined) {
-								recordBeforeToolAudit("block", call.name, api.conversationId, spawnBlock);
-								return { block: spawnBlock };
-							}
-						}
-						if (
-							call.name === "pi__subagents__tools__update" &&
-							cfg.modelPolicy === "pinned" &&
-							"model" in args &&
-							args.model !== undefined
-						) {
-							const updateBlock = isSpawnModelBlocked(args, cfg);
-							if (updateBlock !== undefined) {
-								recordBeforeToolAudit("block", call.name, api.conversationId, updateBlock);
-								return { block: updateBlock };
-							}
-						}
-						recordBeforeToolAudit("allow", call.name, api.conversationId);
+						recordBeforeToolAudit(auditTotals, "allow", call.name, api.conversationId);
 						return undefined;
 					},
 				}),

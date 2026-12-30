@@ -166,6 +166,10 @@ it("classifies read-only vs mutating shell commands accurately", () => {
 	assert.equal(isReadOnlyShellCommand("git tag -l"), true);
 	assert.equal(isReadOnlyShellCommand("git tag --list 'v*'"), true);
 	assert.equal(isReadOnlyShellCommand("git tag -l --sort=-v:refname"), true);
+	assert.equal(isReadOnlyShellCommand("git tag --merged main -l"), true);
+	assert.equal(isReadOnlyShellCommand("git tag -l --merged main"), true);
+	assert.equal(isReadOnlyShellCommand("git tag --no-merged HEAD --list 'v*'"), true);
+	assert.equal(isReadOnlyShellCommand("git tag --merged main"), false);
 	assert.equal(isReadOnlyShellCommand("git tag -v v1.0.0"), false);
 	assert.equal(isReadOnlyShellCommand("git tag --verify v1.0.0"), false);
 	assert.equal(isReadOnlyShellCommand("git tag v1.0.0"), false);

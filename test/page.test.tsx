@@ -241,6 +241,16 @@ it("supports OhMyRoamMake flow and validates extraRules length", async () => {
 	const reopenedExplorerPrompt = (await page.screen.findByLabelText(/Role prompt/)) as HTMLTextAreaElement;
 	assert.equal(reopenedExplorerTools.value, "read, grep");
 	assert.equal(reopenedExplorerPrompt.value, "Unsaved explorer draft.");
+	// Invalid unsaved lane draft blocks Make submit state until fixed
+	const invalidTools = Array.from({ length: 41 }, (_, i) => `tool_${i}`).join(", ");
+	fireEvent.change(reopenedExplorerTools, { target: { value: invalidTools } });
+	await waitFor(() => {
+		assert.equal(latest?.kind, "missing");
+	});
+	fireEvent.change(reopenedExplorerTools, { target: { value: "read, grep" } });
+	await waitFor(() => {
+		assert.equal(latest?.kind, "ready");
+	});
 	fireEvent.click(await page.screen.findByRole("button", { name: "Close" }));
 	await waitFor(() => assert.equal(page.screen.queryByLabelText(/Role prompt/), null));
 
@@ -268,6 +278,11 @@ it("handles fallback CRUD, disables controls while pending, and preserves drafts
 		model: "gpt-4o" as ModelId,
 		thinking: "medium",
 	};
+	const fallbackModel: ModelChoice = {
+		provider: "01900000-0000-7000-8000-000000000001" as ProviderId,
+		model: "gpt-4o-mini" as ModelId,
+		thinking: "medium",
+	};
 	const config = await page.make(OhMyRoamConfigKind, {
 		name: "Oh My Roam",
 		input: {
@@ -275,7 +290,7 @@ it("handles fallback CRUD, disables controls while pending, and preserves drafts
 			lanes: {
 				fixer: {
 					model: primaryModel,
-					fallbacks: [primaryModel],
+					fallbacks: [fallbackModel],
 					tools: ["read"],
 					prompt: "Initial prompt.",
 				},

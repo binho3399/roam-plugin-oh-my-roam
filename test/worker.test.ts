@@ -32,7 +32,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker";
 import { HeldThings, type SessionSettings, ThingHarnessParts } from "@earendil-works/pi-roam/v1/worker/harness";
 import { OhMyRoamConfigKind } from "../contract.ts";
-import { getBeforeToolAuditStats, resetBeforeToolAuditStats, shouldEnforceForConversation } from "../worker.ts";
+import { shouldEnforceForConversation } from "../worker.ts";
 import { type StagedPlugin, stagePlugin } from "./stage-plugin.ts";
 
 const SUBAGENT_CONVERSATION_ID = 2 as ConversationId;
@@ -465,8 +465,7 @@ it("blocks nested tools.write and mutating tools.bash invoked from codemode via 
 	}
 });
 
-it("records beforeTool allow and block decisions in audit stats and logs blocks by default", async () => {
-	resetBeforeToolAuditStats();
+it("records beforeTool allow and block totals in structured audit logs and logs blocks by default", async () => {
 	await makeConfig({
 		enabled: true,
 		enforcement: "guard",
@@ -498,18 +497,13 @@ it("records beforeTool allow and block decisions in audit stats and logs blocks 
 		await invoke(ROOT_CONVERSATION_ID, "bash", { command: "git status" });
 		await invoke(SUBAGENT_CONVERSATION_ID, "write", { path: "b.ts", content: "y" });
 
-		const stats = getBeforeToolAuditStats();
-		assert.equal(stats.blocked, 1);
-		assert.equal(stats.allowed, 1);
-		assert.deepEqual(stats.byTool.write, { allowed: 0, blocked: 1 });
-		assert.deepEqual(stats.byTool.bash, { allowed: 1, blocked: 0 });
-
 		const defaultLogs = parseAuditLogs(logged);
 		assert.equal(defaultLogs.length, 1);
 		assert.equal(defaultLogs[0]?.decision, "block");
 		assert.equal(defaultLogs[0]?.tool, "write");
+		assert.deepEqual(defaultLogs[0]?.totals, { allowed: 0, blocked: 1 });
 
-		// Opt-in verbose audit logging emits allow events too
+		// Opt-in verbose audit logging emits allow events too, reflecting running totals
 		logged.length = 0;
 		process.env.OH_MY_ROAM_AUDIT_LOG = "all";
 		await invoke(ROOT_CONVERSATION_ID, "bash", { command: "git status" });
@@ -517,6 +511,7 @@ it("records beforeTool allow and block decisions in audit stats and logs blocks 
 		assert.equal(allLogs.length, 1);
 		assert.equal(allLogs[0]?.decision, "allow");
 		assert.equal(allLogs[0]?.tool, "bash");
+		assert.deepEqual(allLogs[0]?.totals, { allowed: 2, blocked: 1 });
 	} finally {
 		console.info = origInfo;
 		if (origEnv === undefined) {
