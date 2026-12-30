@@ -5,7 +5,9 @@ import {
 	CallSplitIcon,
 	ErrorLine,
 	Popover,
+	SettingsIcon,
 	useAction,
+	useLinks,
 	useMakeIn,
 	useMessages,
 	usePopup,
@@ -82,12 +84,24 @@ function OhMyRoamChip({ session }: { readonly session: SessionId }) {
 				title={enabled ? `${t("panelTitle")} (${enforcementLabel})` : t("panelTitle")}
 			>
 				<CallSplitIcon aria-hidden="true" />
+				{enabled ? (
+					<span className={styles.badge} data-enforcement={data.enforcement}>
+						{enforcementLabel}
+					</span>
+				) : null}
 			</Popover.Trigger>
 			<Popover.Portal>
 				<Popover.Positioner side="top" align="start" sideOffset={8} collisionPadding={12}>
 					<Popover.Popup className={styles.panel} aria-labelledby={label}>
 						{popup.open ? (
-							<OhMyRoamPanel session={session} configId={configId} label={label} isLocal={row?.from === null} />
+							<OhMyRoamPanel
+								session={session}
+								configId={configId}
+								listedReady={listed.kind === "ready"}
+								label={label}
+								isLocal={row?.from === null}
+								onClose={() => popup.onOpenChange(false)}
+							/>
 						) : null}
 					</Popover.Popup>
 				</Popover.Positioner>
@@ -99,15 +113,20 @@ function OhMyRoamChip({ session }: { readonly session: SessionId }) {
 function OhMyRoamPanel({
 	session,
 	configId,
+	listedReady,
 	label,
 	isLocal,
+	onClose,
 }: {
 	readonly session: SessionId;
 	readonly configId: IdOf<typeof OhMyRoamConfigKind> | undefined;
+	readonly listedReady: boolean;
 	readonly label: string;
 	readonly isLocal: boolean;
+	readonly onClose: () => void;
 }) {
 	const { t } = useMessages(messages);
+	const links = useLinks();
 	const hold = useThing(OhMyRoamConfigKind, session, configId, PANEL_READ);
 	const held = hold.kind === "ready" ? hold.held : undefined;
 	const data = held ? held.data : DEFAULT_OH_MY_ROAM;
@@ -118,10 +137,13 @@ function OhMyRoamPanel({
 		sessionWorkspace.kind === "ready" && sessionWorkspace.held.data.makes.includes(OhMyRoamConfigKind.name);
 	const makeAction = useAction(sessionWorkspace.kind === "ready" ? sessionWorkspace.held : undefined);
 	const makeIn = useMakeIn();
-	const trimmedExtraRules = data.extraRules.trim();
+	const { allowReadCommands, contractPreset, enforcement, extraRules } = data;
+	const trimmedExtraRules = extraRules.trim();
+	const readShellAllowed = enforcement === "instruct" || (contractPreset !== "delegate-only" && allowReadCommands);
+	const readyToToggle = listedReady && (configId === undefined || hold.kind === "ready");
 
 	const toggle = async () => {
-		if (hold.kind !== "ready") return;
+		if (!readyToToggle) return;
 		const nextEnabled = !data.enabled;
 		if (isLocal) {
 			if (edit === undefined) return;
@@ -175,7 +197,7 @@ function OhMyRoamPanel({
 				</div>
 				<div className={styles.metaRow}>
 					<span>{t("panelReadShell")}</span>
-					<strong>{data.allowReadCommands ? t("statusAllowed") : t("statusBlocked")}</strong>
+					<strong>{readShellAllowed ? t("statusAllowed") : t("statusBlocked")}</strong>
 				</div>
 				<div className={styles.metaRow}>
 					<span>{t("panelExtraRules")}</span>
@@ -200,15 +222,31 @@ function OhMyRoamPanel({
 					);
 				})}
 			</div>
-			<Button
-				hierarchy={data.enabled ? "secondary" : "primary"}
-				disabled={hold.kind !== "ready" || (isLocal ? edit === undefined : !canMake)}
-				pending={editAction.pending || makeAction.pending}
-				onClick={() => void toggle()}
-			>
-				{data.enabled ? t("turnOff") : t("turnOn")}
-			</Button>
-			{!isLocal ? <p className={styles.note}>{t("inheritedNote")}</p> : null}
+			<div className={styles.panelActions}>
+				<Button
+					hierarchy={data.enabled ? "secondary" : "primary"}
+					disabled={!readyToToggle || (isLocal ? edit === undefined : !canMake)}
+					pending={editAction.pending || makeAction.pending}
+					onClick={() => void toggle()}
+				>
+					{data.enabled ? t("turnOff") : t("turnOn")}
+				</Button>
+				{configId !== undefined ? (
+					<Button
+						hierarchy="tertiary"
+						iconStart={<SettingsIcon aria-hidden="true" />}
+						onClick={() => {
+							onClose();
+							links.open({ kind: "thing", workspace: session, thing: configId }, { kind: "settings" });
+						}}
+					>
+						{t("openSettings")}
+					</Button>
+				) : null}
+			</div>
+			{!isLocal ? (
+				<p className={styles.note}>{configId === undefined ? t("noConfigNote") : t("inheritedNote")}</p>
+			) : null}
 			<ErrorLine text={editAction.error ?? makeAction.error} />
 		</>
 	);

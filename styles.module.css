@@ -44,6 +44,12 @@
 	block-size: var(--semantic-dimension-size-icon-small);
 }
 
+.badge {
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	line-height: 1;
+}
+
 .panel {
 	box-sizing: border-box;
 	inline-size: min(
@@ -139,8 +145,31 @@
 	color: var(--semantic-color-text-secondary);
 }
 
+.panelActions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
 .field {
 	inline-size: 100%;
+}
+
+.fieldHeader {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.charCount {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.charCount[data-over="true"] {
+	color: var(--semantic-color-text-negative);
 }
 
 .readOnlyText {

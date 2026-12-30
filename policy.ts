@@ -34,7 +34,55 @@ const READ_ONLY_SIMPLE = new Set([
 	"uniq",
 	"cut",
 	"tr",
+	"echo",
+	"printf",
+	"lsof",
+	"jq",
+	"diff",
+	"nl",
+	"true",
+	"false",
 ]);
+
+const READ_ONLY_TERMINAL_TOOLS = new Set([
+	"pi__terminals__tools__list",
+	"pi__terminals__tools__read",
+	"pi__terminals__tools__capture",
+]);
+
+const GIT_TAG_BOOL_FLAGS = new Set([
+	"-l",
+	"--list",
+	"-v",
+	"--verify",
+	"--color",
+	"--no-color",
+	"--column",
+	"--no-column",
+	"--merged",
+	"--no-merged",
+	"-i",
+	"--ignore-case",
+]);
+const GIT_TAG_VALUE_FLAGS = new Set(["--sort", "--format", "--points-at", "--contains", "--no-contains", "-n"]);
+const GIT_TAG_OPT_VALUE_FLAGS = new Set(["--merged", "--no-merged"]);
+const GIT_TAG_EQ_PREFIXES = [
+	"--sort=",
+	"--format=",
+	"--points-at=",
+	"--color=",
+	"--merged=",
+	"--no-merged=",
+	"--contains=",
+	"--no-contains=",
+	"--column=",
+];
+
+const DATE_VALUE_FLAGS = new Set(["-d", "--date", "-r", "--reference", "-f", "--file"]);
+const DATE_EQ_PREFIXES = ["--date=", "--reference=", "--file=", "--iso-8601=", "--rfc-3339="];
+const DATE_BOOL_FLAGS = new Set(["-u", "--utc", "--universal", "-R", "--rfc-email", "-I", "--iso-8601", "--debug"]);
+
+const LANE_PREFIX_LIST = LANE_IDS.map((id) => `${id}-*`).join(", ");
 
 const READ_ONLY_GIT_SUB = new Set([
 	"status",
@@ -143,6 +191,10 @@ function unwrapEnv(tokens: string[], depth = 0): string[] | null {
 			i += 1;
 			break;
 		}
+		if (tok === "-i" || tok === "--ignore-environment") {
+			i += 1;
+			continue;
+		}
 		if (tok === "-u" || tok === "--unset" || tok === "-C" || tok === "--chdir") {
 			i += 2;
 			continue;
@@ -177,8 +229,18 @@ function normalizeProgram(cmd: string): string | null {
 	return null;
 }
 
+function matchDevNullTarget(input: string, start: number): number | null {
+	const candidates = ["/dev/null", '"/dev/null"', "'/dev/null'"];
+	for (const candidate of candidates) {
+		if (input.startsWith(candidate, start)) {
+			const after = start + candidate.length;
+			if (after >= input.length || /[\s;|&]/.test(input[after]!)) return after;
+		}
+	}
+	return null;
+}
+
 function parseShellSegments(input: string): string[][] | null {
-	if (input.includes("\n") || input.includes("\r")) return null;
 	const segments: string[][] = [];
 	let currentTokens: string[] = [];
 	let current = "";
@@ -263,6 +325,15 @@ function parseShellSegments(input: string): string[][] | null {
 			i += 1;
 			continue;
 		}
+		if (ch === "\n" || ch === "\r") {
+			flushSegment(true);
+			i += 1;
+			continue;
+		}
+		if (ch === "#" && !hasToken) {
+			while (i < n && input[i] !== "\n" && input[i] !== "\r") i += 1;
+			continue;
+		}
 		if (ch === ";") {
 			if (!flushSegment(false)) return null;
 			i += 1;
@@ -284,6 +355,17 @@ function parseShellSegments(input: string): string[][] | null {
 				while (j < n && (input[j] === " " || input[j] === "\t")) j += 1;
 				if (j >= n) return null;
 				continue;
+			}
+			if (input[i + 1] === ">") {
+				flushToken();
+				let j = i + (input[i + 2] === ">" ? 3 : 2);
+				while (j < n && (input[j] === " " || input[j] === "\t")) j += 1;
+				const after = matchDevNullTarget(input, j);
+				if (after !== null) {
+					i = after;
+					continue;
+				}
+				return null;
 			}
 			return null;
 		}
@@ -380,12 +462,10 @@ function parseShellSegments(input: string): string[][] | null {
 				return null;
 			}
 			while (j < n && (input[j] === " " || input[j] === "\t")) j += 1;
-			if (input.startsWith("/dev/null", j)) {
-				const after = j + "/dev/null".length;
-				if (after >= n || /[\s;|&]/.test(input[after]!)) {
-					i = after;
-					continue;
-				}
+			const after = matchDevNullTarget(input, j);
+			if (after !== null) {
+				i = after;
+				continue;
 			}
 			return null;
 		}
@@ -404,11 +484,28 @@ function hasMutatingSedScript(script: string): boolean {
 	const n = script.length;
 	const skipDelimited = (delim: string, count: number) => {
 		for (let c = 0; c < count; c += 1) {
+			let inBracket = false;
+			let bracketStart = -1;
 			while (i < n) {
 				const ch = script[i]!;
 				i += 1;
+				if (inBracket) {
+					if (ch === "^" && i === bracketStart + 1) {
+						bracketStart = i;
+						continue;
+					}
+					if (ch === "]" && i > bracketStart + 1) {
+						inBracket = false;
+					}
+					continue;
+				}
 				if (ch === "\\") {
 					if (i < n) i += 1;
+					continue;
+				}
+				if (ch === "[") {
+					inBracket = true;
+					bracketStart = i;
 					continue;
 				}
 				if (ch === delim) break;
@@ -479,16 +576,19 @@ function isReadOnlySed(args: string[]): boolean {
 		}
 		if (!endOfOpts && tok.startsWith("-") && tok.length > 1) {
 			if (tok.startsWith("--")) {
-				if (tok === "--in-place" || tok.startsWith("--in-place=")) return false;
-				if (tok === "--file" || tok.startsWith("--file=")) return false;
-				if (tok === "--expression") {
+				const eqIdx = tok.indexOf("=");
+				const optName = eqIdx === -1 ? tok : tok.slice(0, eqIdx);
+				// Reject GNU sed abbreviated forms of --in-place and --file (e.g. --in-p, --in-pl, --fi).
+				if (optName.length >= 3 && ("--in-place".startsWith(optName) || "--file".startsWith(optName))) return false;
+				if (optName.length >= 3 && "--expression".startsWith(optName)) {
 					sawExplicitExpr = true;
-					if (i + 1 >= args.length) return false;
-					scripts.push(args[i + 1]!);
-					i += 1;
-				} else if (tok.startsWith("--expression=")) {
-					sawExplicitExpr = true;
-					scripts.push(tok.slice("--expression=".length));
+					if (eqIdx !== -1) {
+						scripts.push(tok.slice(eqIdx + 1));
+					} else {
+						if (i + 1 >= args.length) return false;
+						scripts.push(args[i + 1]!);
+						i += 1;
+					}
 				}
 				continue;
 			}
@@ -551,6 +651,82 @@ function isReadOnlyGitBranch(args: string[]): boolean {
 	return true;
 }
 
+function isReadOnlyDate(args: string[]): boolean {
+	let endOfOpts = false;
+	for (let i = 0; i < args.length; i += 1) {
+		const tok = args[i] ?? "";
+		if (!endOfOpts && tok === "--") {
+			endOfOpts = true;
+			continue;
+		}
+		if (!endOfOpts && tok.startsWith("-") && tok.length > 1) {
+			if (tok === "-s" || tok.startsWith("-s") || (tok.startsWith("--") && "--set".startsWith(tok.split("=")[0]!))) {
+				return false;
+			}
+			if (DATE_EQ_PREFIXES.some((prefix) => tok.startsWith(prefix))) continue;
+			if (DATE_VALUE_FLAGS.has(tok)) {
+				if (i + 1 >= args.length) return false;
+				i += 1;
+				continue;
+			}
+			if (DATE_BOOL_FLAGS.has(tok) || /^-[uRI]+$/.test(tok)) continue;
+			return false;
+		}
+		// Positional operand must be a format string starting with '+'; otherwise date attempts to set system time.
+		if (!tok.startsWith("+")) return false;
+	}
+	return true;
+}
+
+function isReadOnlyGitTag(args: string[]): boolean {
+	let hasListFlag = false;
+	let endOfOpts = false;
+	for (let i = 0; i < args.length; i += 1) {
+		const tok = args[i] ?? "";
+		if (!endOfOpts && tok === "--") {
+			endOfOpts = true;
+			continue;
+		}
+		if (!endOfOpts && tok.startsWith("-")) {
+			if (GIT_TAG_EQ_PREFIXES.some((prefix) => tok.startsWith(prefix))) continue;
+			if (GIT_TAG_VALUE_FLAGS.has(tok)) {
+				if (i + 1 >= args.length) return false;
+				i += 1;
+				continue;
+			}
+			if (GIT_TAG_OPT_VALUE_FLAGS.has(tok)) {
+				if (i + 1 < args.length && !args[i + 1]!.startsWith("-") && !hasListFlag) {
+					i += 1;
+				}
+				continue;
+			}
+			if (GIT_TAG_BOOL_FLAGS.has(tok) || /^-[lvi]+$/.test(tok)) {
+				if (tok === "-l" || tok === "--list" || (/^-[lvi]+$/.test(tok) && tok.includes("l"))) {
+					hasListFlag = true;
+				}
+				continue;
+			}
+			return false;
+		}
+		if (!hasListFlag) return false;
+	}
+	return true;
+}
+
+function isReadOnlyGitStash(args: string[]): boolean {
+	if (args.length === 0) return false;
+	const action = args[0]!;
+	if (action !== "list" && action !== "show") return false;
+	return !hasMutatingFlagBeforeDoubleDash(args.slice(1), (tok) => tok === "--output" || tok.startsWith("--output="));
+}
+
+function isReadOnlyGitRemote(args: string[]): boolean {
+	if (args.length === 0) return true;
+	const first = args[0]!;
+	if (first === "-v" || first === "--verbose") return args.length === 1;
+	return first === "show" || first === "get-url";
+}
+
 function hasMutatingFlagBeforeDoubleDash(args: string[], predicate: (tok: string) => boolean): boolean {
 	for (const tok of args) {
 		if (tok === "--") break;
@@ -561,7 +737,7 @@ function hasMutatingFlagBeforeDoubleDash(args: string[], predicate: (tok: string
 
 export function isReadOnlyShellCommand(raw: string): boolean {
 	const trimmed = raw.trim();
-	if (trimmed.length === 0) return true;
+	if (trimmed.length === 0) return false;
 	const segments = parseShellSegments(trimmed);
 	if (segments === null) return false;
 	for (const rawTokens of segments) {
@@ -581,6 +757,10 @@ export function isReadOnlyShellCommand(raw: string): boolean {
 		if (base === "cd") continue;
 		if (base === "find") {
 			if (args.some((tok) => MUTATING_FIND_FLAGS.has(tok))) return false;
+			continue;
+		}
+		if (base === "date") {
+			if (!isReadOnlyDate(args)) return false;
 			continue;
 		}
 		if (base === "sed") {
@@ -646,6 +826,18 @@ export function isReadOnlyShellCommand(raw: string): boolean {
 				if (!isReadOnlyGitBranch(subArgs)) return false;
 				continue;
 			}
+			if (sub === "tag") {
+				if (!isReadOnlyGitTag(subArgs)) return false;
+				continue;
+			}
+			if (sub === "stash") {
+				if (!isReadOnlyGitStash(subArgs)) return false;
+				continue;
+			}
+			if (sub === "remote") {
+				if (!isReadOnlyGitRemote(subArgs)) return false;
+				continue;
+			}
 			if (
 				sub === "grep" &&
 				hasMutatingFlagBeforeDoubleDash(
@@ -686,6 +878,11 @@ export function isDirectWorkBlocked(
 		if (canRead && isReadOnlyShellCommand(cmd)) return undefined;
 		return `Oh My Roam (${config.enforcement}): direct bash command is blocked on the main agent. Delegate execution to a subagent via pi__subagents__tools__spawn.`;
 	}
+	if (toolName.startsWith("pi__terminals__tools__")) {
+		const canRead = config.allowReadCommands && config.contractPreset !== "delegate-only";
+		if (canRead && READ_ONLY_TERMINAL_TOOLS.has(toolName)) return undefined;
+		return `Oh My Roam (${config.enforcement}): direct terminal tool (${toolName}) is blocked on the main agent. Delegate execution to a subagent via pi__subagents__tools__spawn.`;
+	}
 	if (config.enforcement === "block" && config.contractPreset === "delegate-only" && toolName === "read") {
 		return "Oh My Roam (block / delegate-only): direct file reading is blocked on the main agent. Delegate discovery to a subagent via pi__subagents__tools__spawn.";
 	}
@@ -722,9 +919,11 @@ export function isSpawnModelBlocked(
 	config: Pick<OhMyRoamValue, "modelPolicy" | "lanes">,
 ): string | undefined {
 	if (config.modelPolicy !== "pinned") return undefined;
-	const rawName = typeof args.name === "string" ? args.name : "";
+	const rawName = typeof args.name === "string" ? args.name.trim() : "";
 	const lane = detectLaneFromSpawnName(rawName);
-	if (lane === undefined) return undefined;
+	if (lane === undefined) {
+		return `Oh My Roam (pinned): subagent name "${rawName || "(missing)"}" must use a configured lane prefix (${LANE_PREFIX_LIST}). Call binho__oh_my_roam__config__resolve({ lane }) and pass its model.`;
+	}
 	const laneCfg = config.lanes[lane];
 	const allowed: ModelChoice[] = [...(laneCfg.model !== null ? [laneCfg.model] : []), ...laneCfg.fallbacks];
 	if (allowed.length === 0) return undefined;
@@ -797,7 +996,7 @@ export function buildOhMyRoamPrompt(config: OhMyRoamValue): string {
 	const lines = [
 		"# OH MY ROAM — ORCHESTRATOR MODE IS ON",
 		"",
-		"You are the **Orchestrator** on the main conversation. Keep planning, coordination, delegation, review, and final reporting here. Send every unit of actual work (code edits, file creation, builds, tests, installs) to specialist subagents via pi__subagents__tools__spawn (name subagents with their lane prefix, e.g. explorer-1, fixer-ui, oracle-review; use wait: true or once: true and schema for structured outputs; run disjoint scopes in parallel).",
+		"You are the **Orchestrator** on the main conversation. Keep planning, coordination, delegation, review, and final reporting here. Send every unit of actual work (code edits, file creation, builds, tests, installs) to specialist subagents via pi__subagents__tools__spawn (name subagents with their lane prefix, e.g. explorer-1, fixer-ui, oracle-review; prefer async/fire-and-forget spawns—omit wait/once and let subagents report back as messages—for long-running or multi-step tasks to avoid codemode script timeouts, reserving wait: true/once: true only for short bounded checks; use schema for structured outputs; run disjoint scopes in parallel).",
 		"",
 		`- Enforcement: ${config.enforcement} — ${watching[config.enforcement]}`,
 		`- Preset: ${config.contractPreset} — ${presetGuidance[config.contractPreset]}`,

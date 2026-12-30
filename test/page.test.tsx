@@ -2,11 +2,20 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { PluginName, SessionId } from "@earendil-works/pi-roam/v1";
+import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import type { ModelId, ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
-import { Settings } from "@earendil-works/pi-roam/v1/web";
-import { waitFor } from "@testing-library/dom";
-import { OhMyRoamConfigKind } from "../contract.ts";
+import {
+	type Destination,
+	type MakeState,
+	Settings,
+	type Target,
+	ViewHostProvider,
+} from "@earendil-works/pi-roam/v1/web";
+import { fireEvent, waitFor } from "@testing-library/dom";
+import { OhMyRoamConfigKind, type OhMyRoamPatch } from "../contract.ts";
+import { OhMyRoamMake } from "../oh-my-roam-form.tsx";
 import { OhMyRoamFooter } from "../oh-my-roam-toggle.tsx";
 
 const TEST_BY = { kind: "plugin", plugin: "pi.testing" as PluginName } as const;
@@ -94,7 +103,7 @@ it("displays current status in OhMyRoamFooter and toggles to create a session ov
 	await page.screen.findByText("Set");
 	await page.screen.findByRole("button", { name: "Turn off for this session" });
 	assert.equal(trigger.getAttribute("data-enabled"), "true");
-	assert.equal(trigger.textContent, "");
+	assert.equal(trigger.textContent, "Guard");
 	await waitFor(() => assert.ok(page.screen.queryByText(/Inherited from above/) === null));
 
 	const inSession = await page.things.placesIn(session);
@@ -123,7 +132,7 @@ it("disables the OhMyRoamFooter toggle button when the viewer has read-only acce
 
 	const trigger = await page.screen.findByRole("button", { name: "Oh My Roam" });
 	assert.equal(trigger.getAttribute("data-enabled"), "true");
-	assert.equal(trigger.textContent, "");
+	assert.equal(trigger.textContent, "Guard");
 
 	await page.user.click(trigger);
 	await page.screen.findByText("On");
@@ -160,7 +169,7 @@ it("disables the OhMyRoamFooter toggle button for an inherited config when the v
 
 	const trigger = await page.screen.findByRole("button", { name: "Oh My Roam" });
 	assert.equal(trigger.getAttribute("data-enabled"), "true");
-	assert.equal(trigger.textContent, "");
+	assert.equal(trigger.textContent, "Guard");
 
 	await page.user.click(trigger);
 	await page.screen.findByText("On");
@@ -174,4 +183,321 @@ it("disables the OhMyRoamFooter toggle button for an inherited config when the v
 			toggleButton.hasAttribute("data-disabled"),
 		true,
 	);
+});
+
+it("supports OhMyRoamMake flow and validates extraRules length", async () => {
+	const page = await componentPage();
+	let latest: MakeState<OhMyRoamPatch> | undefined;
+
+	page.render(
+		<OhMyRoamMake
+			blocked={false}
+			workspace={page.team}
+			onState={(state) => {
+				latest = state;
+			}}
+		/>,
+	);
+	await page.loaded();
+
+	const enabledCheckbox = await page.screen.findByRole("checkbox", { name: /Enable Oh My Roam/ });
+	await page.user.click(enabledCheckbox);
+
+	const rulesArea = (await page.screen.findByPlaceholderText(
+		/Extra project-specific delegation rules/,
+	)) as HTMLTextAreaElement;
+	assert.equal(rulesArea.maxLength, 2000);
+	await page.user.type(rulesArea, "Keep diffs minimal.");
+
+	await page.user.click(await page.screen.findByRole("button", { name: /Fixer/ }));
+	const toolsInput = (await page.screen.findByLabelText(/Default tools/)) as HTMLInputElement;
+	await page.user.type(toolsInput, "read, edit");
+	const promptArea = (await page.screen.findByLabelText(/Role prompt/)) as HTMLTextAreaElement;
+	assert.equal(promptArea.maxLength, 2000);
+	await page.user.clear(promptArea);
+	await page.user.type(promptArea, "Fix carefully.");
+	await page.user.click(await page.screen.findByRole("button", { name: "Save" }));
+	await waitFor(() => assert.ok(page.screen.queryByRole("button", { name: "Save" }) === null));
+	await page.user.click(await page.screen.findByRole("button", { name: "Close" }));
+
+	await waitFor(() => {
+		assert.equal(latest?.kind, "ready");
+		if (latest?.kind !== "ready") return;
+		assert.equal(latest.input.enabled, true);
+		assert.equal(latest.input.extraRules, "Keep diffs minimal.");
+		assert.deepEqual(latest.input.lanes?.fixer?.tools, ["read", "edit"]);
+		assert.equal(latest.input.lanes?.fixer?.prompt, "Fix carefully.");
+	});
+
+	page.render(
+		<OhMyRoamMake
+			key="over-limit"
+			blocked={false}
+			workspace={page.team}
+			prefill={{ extraRules: "x".repeat(2001) }}
+			onState={(state) => {
+				latest = state;
+			}}
+		/>,
+	);
+	await page.screen.findByText("Additional rules must be 2,000 characters or fewer.");
+	await waitFor(() => {
+		assert.equal(latest?.kind, "missing");
+	});
+});
+
+it("handles fallback CRUD, disables controls while pending, and preserves drafts", async () => {
+	const page = await componentPage();
+	const primaryModel: ModelChoice = {
+		provider: "01900000-0000-7000-8000-000000000001" as ProviderId,
+		model: "gpt-4o" as ModelId,
+		thinking: "medium",
+	};
+	const config = await page.make(OhMyRoamConfigKind, {
+		name: "Oh My Roam",
+		input: {
+			enabled: true,
+			lanes: {
+				fixer: {
+					model: primaryModel,
+					fallbacks: [primaryModel],
+					tools: ["read"],
+					prompt: "Initial prompt.",
+				},
+			},
+		},
+	});
+
+	page.render(<Settings target={{ kind: "thing", workspace: page.team, thing: config }} />);
+	await page.loaded();
+
+	await page.user.click(await page.screen.findByRole("button", { name: /Fixer/ }));
+	await page.screen.findByText("Fallback models (1/5)");
+
+	const toolsInput = (await page.screen.findByLabelText(/Default tools/)) as HTMLInputElement;
+	await page.user.type(toolsInput, ", edit");
+	const promptArea = (await page.screen.findByLabelText(/Role prompt/)) as HTMLTextAreaElement;
+	await page.user.type(promptArea, " Unsaved note.");
+
+	const heldAdd = page.calls.hold(OhMyRoamConfigKind.contract, "set");
+	const addButton = (await page.screen.findByRole("button", { name: "Add fallback" })) as HTMLButtonElement;
+	await page.user.click(addButton);
+	await heldAdd.made;
+
+	await waitFor(() => {
+		assert.equal(
+			addButton.disabled ||
+				addButton.getAttribute("aria-disabled") === "true" ||
+				addButton.hasAttribute("data-disabled"),
+			true,
+		);
+		const removeButtons = page.screen.getAllByRole("button", { name: "Remove" }) as HTMLButtonElement[];
+		assert.ok(removeButtons.length === 1);
+		assert.equal(
+			removeButtons[0]!.disabled ||
+				removeButtons[0]!.getAttribute("aria-disabled") === "true" ||
+				removeButtons[0]!.hasAttribute("data-disabled"),
+			true,
+		);
+	});
+
+	heldAdd.release();
+	await page.screen.findByText("Fallback models (2/5)");
+
+	assert.equal(toolsInput.value, "read, edit");
+	assert.equal(promptArea.value, "Initial prompt. Unsaved note.");
+
+	const rowsBefore = Array.from(document.querySelectorAll("[data-fallback-row]")).map((el) =>
+		el.getAttribute("data-fallback-row"),
+	);
+	assert.equal(rowsBefore.length, 2);
+	const secondRowKey = rowsBefore[1];
+
+	const removeButtons = page.screen.getAllByRole("button", { name: "Remove" });
+	await page.user.click(removeButtons[0]!);
+	await page.screen.findByText("Fallback models (1/5)");
+
+	const rowsAfter = Array.from(document.querySelectorAll("[data-fallback-row]")).map((el) =>
+		el.getAttribute("data-fallback-row"),
+	);
+	assert.deepEqual(rowsAfter, [secondRowKey]);
+	assert.equal(toolsInput.value, "read, edit");
+	assert.equal(promptArea.value, "Initial prompt. Unsaved note.");
+});
+
+it("validates lane tools count and length limits in OhMyRoamSettings", async () => {
+	const page = await componentPage();
+	const config = await page.make(OhMyRoamConfigKind, {
+		name: "Oh My Roam",
+		input: { enabled: true },
+	});
+
+	page.render(<Settings target={{ kind: "thing", workspace: page.team, thing: config }} />);
+	await page.loaded();
+
+	await page.user.click(await page.screen.findByRole("button", { name: /Fixer/ }));
+	const toolsInput = (await page.screen.findByLabelText(/Default tools/)) as HTMLInputElement;
+
+	const tooManyTools = Array.from({ length: 41 }, (_, i) => `tool_${i}`).join(", ");
+	fireEvent.change(toolsInput, { target: { value: tooManyTools } });
+	await page.screen.findByText("At most 40 tools are allowed per lane.");
+	const saveButton = (await page.screen.findByRole("button", { name: "Save" })) as HTMLButtonElement;
+	assert.equal(
+		saveButton.disabled ||
+			saveButton.getAttribute("aria-disabled") === "true" ||
+			saveButton.hasAttribute("data-disabled"),
+		true,
+	);
+
+	fireEvent.change(toolsInput, { target: { value: "a".repeat(121) } });
+	await page.screen.findByText("Each tool name must be 120 characters or fewer.");
+	assert.equal(
+		saveButton.disabled ||
+			saveButton.getAttribute("aria-disabled") === "true" ||
+			saveButton.hasAttribute("data-disabled"),
+		true,
+	);
+
+	fireEvent.change(toolsInput, { target: { value: "read, edit" } });
+	await waitFor(() => {
+		assert.equal(page.screen.queryByText("Each tool name must be 120 characters or fewer."), null);
+		assert.equal(saveButton.disabled, false);
+	});
+});
+
+it("shows accurate Read-only shell status under delegate-only and instruct in OhMyRoamFooter", async () => {
+	const page = await componentPage();
+	const delegateSession = (await page.things.makeWorkspace({
+		kind: SessionWorkspace.name,
+		workspace: page.team,
+		name: "Delegate-only Session",
+		input: { shared: true },
+		by: TEST_BY,
+	})) as SessionId;
+	await page.things.make({
+		kind: OhMyRoamConfigKind.name,
+		workspace: delegateSession,
+		name: "Oh My Roam",
+		input: {
+			enabled: true,
+			enforcement: "guard",
+			contractPreset: "delegate-only",
+			allowReadCommands: true,
+		},
+		by: TEST_BY,
+	});
+
+	page.render(
+		<OhMyRoamFooter
+			key={delegateSession}
+			focus={() => {}}
+			insert={() => {}}
+			where={{ workspace: delegateSession, session: delegateSession }}
+		/>,
+	);
+	await page.loaded();
+
+	const trigger = await page.screen.findByRole("button", { name: "Oh My Roam" });
+	assert.equal(trigger.textContent, "Guard");
+	await page.user.click(trigger);
+	await page.screen.findByText("Delegate-only");
+	await page.screen.findByText("Blocked");
+
+	const instructSession = (await page.things.makeWorkspace({
+		kind: SessionWorkspace.name,
+		workspace: page.team,
+		name: "Instruct Session",
+		input: { shared: true },
+		by: TEST_BY,
+	})) as SessionId;
+	await page.things.make({
+		kind: OhMyRoamConfigKind.name,
+		workspace: instructSession,
+		name: "Oh My Roam",
+		input: {
+			enabled: true,
+			enforcement: "instruct",
+			contractPreset: "delegate-only",
+			allowReadCommands: false,
+		},
+		by: TEST_BY,
+	});
+
+	page.render(
+		<OhMyRoamFooter
+			key={instructSession}
+			focus={() => {}}
+			insert={() => {}}
+			where={{ workspace: instructSession, session: instructSession }}
+		/>,
+	);
+	await page.loaded();
+
+	const instructTrigger = await page.screen.findByRole("button", { name: "Oh My Roam" });
+	assert.equal(instructTrigger.textContent, "Instruct");
+	await page.user.click(instructTrigger);
+	await page.screen.findByText("Allowed");
+});
+
+it("allows toggling on when no config is visible and opens settings when a config exists", async () => {
+	const page = await componentPage();
+	const globalRows = await page.things.placesIn(page.pi);
+	const seeded = globalRows.find((row) => row.kind === OhMyRoamConfigKind.name);
+	assert.ok(seeded !== undefined);
+	await page.things.setSwitch({
+		workspace: page.team,
+		item: { kind: "thing", thing: seeded.thing },
+		shown: false,
+	});
+	const session = (await page.things.makeWorkspace({
+		kind: SessionWorkspace.name,
+		workspace: page.team,
+		name: "No-config Session",
+		input: { shared: true },
+		by: TEST_BY,
+	})) as SessionId;
+	const opened: Array<{ target: Target; to?: Destination }> = [];
+
+	page.render(
+		<ViewHostProvider
+			value={{
+				open: (target, to) => {
+					opened.push({ target, to });
+				},
+			}}
+		>
+			<OhMyRoamFooter focus={() => {}} insert={() => {}} where={{ workspace: session, session }} />
+		</ViewHostProvider>,
+	);
+	await page.loaded();
+
+	const trigger = await page.screen.findByRole("button", { name: "Oh My Roam" });
+	assert.equal(trigger.getAttribute("data-enabled"), "false");
+	assert.equal(trigger.textContent, "");
+
+	await page.user.click(trigger);
+	await page.screen.findByText("Off");
+	await page.screen.findByText(/No active config here/);
+	assert.equal(page.screen.queryByRole("button", { name: "Open settings" }), null);
+
+	const turnOnButton = (await page.screen.findByRole("button", {
+		name: "Turn on for this session",
+	})) as HTMLButtonElement;
+	await waitFor(() => assert.equal(turnOnButton.disabled, false));
+	await page.user.click(turnOnButton);
+
+	await page.screen.findByText("On");
+	await page.screen.findByRole("button", { name: "Turn off for this session" });
+	assert.equal(trigger.getAttribute("data-enabled"), "true");
+	assert.equal(trigger.textContent, "Guard");
+
+	const openSettingsButton = await page.screen.findByRole("button", { name: "Open settings" });
+	await page.user.click(openSettingsButton);
+
+	await waitFor(() => {
+		assert.equal(opened.length, 1);
+		assert.equal(opened[0]!.target.kind, "thing");
+		assert.equal(opened[0]!.target.workspace, session);
+		assert.deepEqual(opened[0]!.to, { kind: "settings" });
+	});
 });

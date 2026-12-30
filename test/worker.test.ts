@@ -1,10 +1,17 @@
 // Worker facet tests for Oh My Roam: disabled/enabled tool & prompt exposure and beforeTool main-vs-subagent guarding.
 import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type JsonValue, type ThingId, Workspace } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT as context,
+	type JsonValue,
+	type KindName,
+	type ThingId,
+	Workspace,
+} from "@earendil-works/pi-roam/v1";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { ModelId, ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import {
+	builtInPlugin,
 	owner,
 	TEST_MODEL_PROVIDER,
 	type TestHarness,
@@ -25,7 +32,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker";
 import { HeldThings, type SessionSettings, ThingHarnessParts } from "@earendil-works/pi-roam/v1/worker/harness";
 import { OhMyRoamConfigKind } from "../contract.ts";
-import { shouldEnforceForConversation } from "../worker.ts";
+import { getBeforeToolAuditStats, resetBeforeToolAuditStats, shouldEnforceForConversation } from "../worker.ts";
 import { type StagedPlugin, stagePlugin } from "./stage-plugin.ts";
 
 const SUBAGENT_CONVERSATION_ID = 2 as ConversationId;
@@ -254,6 +261,33 @@ it("blocks pi__subagents__tools__update in pinned mode for unlisted model and al
 		undefined,
 	);
 	assert.equal(await invoke(ROOT_CONVERSATION_ID, "pi__subagents__tools__update", { name: "fixer-1" }), undefined);
+
+	// P0.2: missing/empty or non-lane-prefixed name with model (object or null) is blocked in pinned mode
+	const missingName = await invoke(ROOT_CONVERSATION_ID, "pi__subagents__tools__update", {
+		subagent: "2",
+		model: unlisted,
+	});
+	assert.match(missingName?.block ?? "", /lane prefix/);
+	const emptyNameNullModel = await invoke(ROOT_CONVERSATION_ID, "pi__subagents__tools__update", {
+		name: "",
+		model: null,
+	});
+	assert.match(emptyNameNullModel?.block ?? "", /lane prefix/);
+	const nonLaneUpdate = await invoke(ROOT_CONVERSATION_ID, "pi__subagents__tools__update", {
+		name: "helper-1",
+		model: primary,
+	});
+	assert.match(nonLaneUpdate?.block ?? "", /lane prefix/);
+	const nonLaneSpawn = await invoke(ROOT_CONVERSATION_ID, "pi__subagents__tools__spawn", {
+		name: "my-fixer",
+		model: primary,
+	});
+	assert.match(nonLaneSpawn?.block ?? "", /binho__oh_my_roam__config__resolve/);
+	// Lane with null primary model still allows model: null
+	assert.equal(
+		await invoke(ROOT_CONVERSATION_ID, "pi__subagents__tools__update", { name: "explorer-1", model: null }),
+		undefined,
+	);
 });
 
 it("blocks direct read on main conversation under block enforcement and delegate-only preset", async () => {
@@ -271,13 +305,13 @@ it("blocks direct read on main conversation under block enforcement and delegate
 	assert.equal(await invoke(SUBAGENT_CONVERSATION_ID, "read", { path: "a.ts" }), undefined);
 });
 
-it("fails closed when SessionSettings is missing or unknown and matches main when known", () => {
+it("enforces only ROOT_CONVERSATION_ID when SessionSettings is missing or unknown and matches main when known", () => {
 	assert.equal(shouldEnforceForConversation(ROOT_CONVERSATION_ID, undefined), true);
-	assert.equal(shouldEnforceForConversation(SUBAGENT_CONVERSATION_ID, undefined), true);
+	assert.equal(shouldEnforceForConversation(SUBAGENT_CONVERSATION_ID, undefined), false);
 	assert.equal(shouldEnforceForConversation(ROOT_CONVERSATION_ID, null), true);
-	assert.equal(shouldEnforceForConversation(SUBAGENT_CONVERSATION_ID, null), true);
+	assert.equal(shouldEnforceForConversation(SUBAGENT_CONVERSATION_ID, null), false);
 	assert.equal(shouldEnforceForConversation(ROOT_CONVERSATION_ID, { known: false, ended: true }), true);
-	assert.equal(shouldEnforceForConversation(SUBAGENT_CONVERSATION_ID, { known: false, ended: true }), true);
+	assert.equal(shouldEnforceForConversation(SUBAGENT_CONVERSATION_ID, { known: false, ended: true }), false);
 
 	const knownRoot: SessionSettings = {
 		known: true,
@@ -294,4 +328,184 @@ it("fails closed when SessionSettings is missing or unknown and matches main whe
 	const knownNonRoot: SessionSettings = { ...knownRoot, main: conversationKey(nonRootMain) };
 	assert.equal(shouldEnforceForConversation(nonRootMain, knownNonRoot), true);
 	assert.equal(shouldEnforceForConversation(ROOT_CONVERSATION_ID, knownNonRoot), false);
+});
+
+it("allows all direct tools and arbitrary spawn models in instruct and flexible modes", async () => {
+	const unlisted = { provider: "prov-1" as ProviderId, model: "gpt-5" as ModelId, thinking: "medium" as const };
+	await makeConfig({
+		enabled: true,
+		enforcement: "instruct",
+		modelPolicy: "flexible",
+		allowReadCommands: false,
+	});
+
+	const invoke = await beforeToolInvoker();
+	assert.equal(await invoke(ROOT_CONVERSATION_ID, "write", { path: "a.ts", content: "x" }), undefined);
+	assert.equal(await invoke(ROOT_CONVERSATION_ID, "edit", { path: "a.ts", edits: [] }), undefined);
+	assert.equal(await invoke(ROOT_CONVERSATION_ID, "bash", { command: "rm -rf /tmp/x" }), undefined);
+	assert.equal(await invoke(ROOT_CONVERSATION_ID, "pi__terminals__tools__open", { command: "npm test" }), undefined);
+	assert.equal(
+		await invoke(ROOT_CONVERSATION_ID, "pi__subagents__tools__spawn", { name: "helper-1", model: unlisted }),
+		undefined,
+	);
+});
+
+it("guards pi__terminals__tools__* on main conversation in guard and block modes", async () => {
+	await makeConfig({
+		enabled: true,
+		enforcement: "guard",
+		contractPreset: "standard",
+		allowReadCommands: true,
+	});
+
+	const invoke = await beforeToolInvoker();
+	assert.match(
+		(await invoke(ROOT_CONVERSATION_ID, "pi__terminals__tools__open", { command: "npm test" }))?.block ?? "",
+		/direct terminal tool/,
+	);
+	assert.match(
+		(await invoke(ROOT_CONVERSATION_ID, "pi__terminals__tools__send", { text: "ls\n" }))?.block ?? "",
+		/direct terminal tool/,
+	);
+	assert.equal(await invoke(ROOT_CONVERSATION_ID, "pi__terminals__tools__list", {}), undefined);
+	assert.equal(
+		await invoke(SUBAGENT_CONVERSATION_ID, "pi__terminals__tools__open", { command: "npm test" }),
+		undefined,
+	);
+});
+
+it("updates tools, prompt, and hooks on live enabled toggle false -> true -> false", async () => {
+	const thing = await makeConfig({ enabled: false });
+	const principal = await owner(t, context);
+
+	const setEnabled = async (enabled: boolean) => {
+		await t.host.root(
+			async (ctx) => {
+				const ref = await ctx.get(OhMyRoamConfigKind.contract, { workspace: h.workspace, thing });
+				await ref.set!({ enabled }, ctx);
+			},
+			context,
+			{ principal },
+		);
+		await h.held(thing, (held) => (held.ref as { enabled?: { value: boolean } }).enabled?.value === enabled, context);
+	};
+
+	// Initially false
+	assert.equal((await currentPart()).tools?.length ?? 0, 0);
+	assert.equal((await currentPart()).hooks?.length ?? 0, 0);
+
+	// Toggle -> true
+	await setEnabled(true);
+	const enabledPart = await currentPart();
+	assert.equal((enabledPart.tools ?? []).length, 2);
+	assert.equal((enabledPart.hooks ?? []).length, 1);
+
+	// Toggle -> false
+	await setEnabled(false);
+	const disabledPart = await currentPart();
+	assert.equal((disabledPart.tools ?? []).length, 0);
+	assert.equal((disabledPart.hooks ?? []).length, 0);
+});
+
+it("blocks nested tools.write and mutating tools.bash invoked from codemode via ToolTask.beforeTool", async () => {
+	const toolsPluginDir = builtInPlugin("tools");
+	const th = await testHarness(t, { plugins: [staged.dir, toolsPluginDir] }, context);
+	try {
+		const principal = await owner(t, context);
+		const { cfgThing, codingThing } = await t.host.root(
+			async (ctx) => {
+				const here = await ctx.get(Workspace, { workspace: th.workspace });
+				const madeCfg = await here.makeThing!(
+					{
+						kind: OhMyRoamConfigKind.name,
+						name: "Oh My Roam",
+						input: {
+							enabled: true,
+							enforcement: "guard",
+							contractPreset: "standard",
+							allowReadCommands: true,
+						},
+					},
+					ctx,
+				);
+				const madeCoding = await here.makeThing!(
+					{ kind: "pi.tools.coding" as KindName, name: "Coding tools", input: { disabled: [] } },
+					ctx,
+				);
+				return { cfgThing: madeCfg.thing, codingThing: madeCoding.thing };
+			},
+			context,
+			{ principal },
+		);
+		await th.held(cfgThing, () => true, context);
+		await th.held(codingThing, () => true, context);
+
+		th.respond([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("codemode", {
+						code:
+							"let writeErr = null; let bashErr = null; " +
+							'try { await tools.write({ path: "blocked.txt", content: "nope" }); } catch (e) { writeErr = String(e); } ' +
+							'try { await tools.bash({ command: "touch blocked.txt" }); } catch (e) { bashErr = String(e); } ' +
+							"return { writeErr, bashErr };",
+					}),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage([fauxText("Done.")]),
+		]);
+		assert.equal((await th.ask("Attempt nested write and bash in codemode.", context)).status, "done");
+		const raw = th.results()[0]!.text;
+		const parsed = JSON.parse(raw.slice(raw.indexOf("{")));
+		assert.match(parsed.writeErr ?? "", /direct write is blocked/);
+		assert.match(parsed.bashErr ?? "", /direct bash command is blocked/);
+	} finally {
+		await th.close(context);
+	}
+});
+
+it("records beforeTool allow and block decisions in audit stats and structured logs", async () => {
+	resetBeforeToolAuditStats();
+	await makeConfig({
+		enabled: true,
+		enforcement: "guard",
+		contractPreset: "standard",
+		allowReadCommands: true,
+	});
+
+	const logged: string[] = [];
+	const origInfo = console.info;
+	console.info = (...args: unknown[]) => {
+		logged.push(args.map(String).join(" "));
+	};
+	try {
+		const invoke = await beforeToolInvoker();
+		await invoke(ROOT_CONVERSATION_ID, "write", { path: "a.ts", content: "x" });
+		await invoke(ROOT_CONVERSATION_ID, "bash", { command: "git status" });
+		await invoke(SUBAGENT_CONVERSATION_ID, "write", { path: "b.ts", content: "y" });
+	} finally {
+		console.info = origInfo;
+	}
+
+	const stats = getBeforeToolAuditStats();
+	assert.equal(stats.blocked, 1);
+	assert.equal(stats.allowed, 1);
+	assert.deepEqual(stats.byTool.write, { allowed: 0, blocked: 1 });
+	assert.deepEqual(stats.byTool.bash, { allowed: 1, blocked: 0 });
+
+	const parsedLogs = logged
+		.map((line) => {
+			try {
+				return JSON.parse(line) as Record<string, unknown>;
+			} catch {
+				return null;
+			}
+		})
+		.filter((entry): entry is Record<string, unknown> => entry !== null && entry.plugin === "binho.oh-my-roam");
+	assert.equal(parsedLogs.length, 2);
+	assert.equal(parsedLogs[0]?.decision, "block");
+	assert.equal(parsedLogs[0]?.tool, "write");
+	assert.equal(parsedLogs[1]?.decision, "allow");
+	assert.equal(parsedLogs[1]?.tool, "bash");
 });

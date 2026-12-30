@@ -129,6 +129,81 @@ it("classifies read-only vs mutating shell commands accurately", () => {
 	assert.equal(isReadOnlyShellCommand("cat <&3"), false);
 	assert.equal(isReadOnlyShellCommand("cat <"), false);
 	assert.equal(isReadOnlyShellCommand('cat < "$(id)"'), false);
+
+	// P0.1: empty / whitespace-only strings must return false
+	assert.equal(isReadOnlyShellCommand(""), false);
+	assert.equal(isReadOnlyShellCommand("   \t\n  "), false);
+
+	// P0.1: common safe read-only commands (echo, printf, date, lsof, jq, diff, nl, true, false)
+	assert.equal(isReadOnlyShellCommand('echo "hello"'), true);
+	assert.equal(isReadOnlyShellCommand('printf "%s\n" foo'), true);
+	assert.equal(isReadOnlyShellCommand('printf "%s" foo > out.txt'), false);
+	assert.equal(isReadOnlyShellCommand("echo hi > /dev/null"), true);
+	assert.equal(isReadOnlyShellCommand("date"), true);
+	assert.equal(isReadOnlyShellCommand("date -u +%Y-%m-%d"), true);
+	assert.equal(isReadOnlyShellCommand('date -d "yesterday" +%s'), true);
+	assert.equal(isReadOnlyShellCommand('date -s "2025-01-01"'), false);
+	assert.equal(isReadOnlyShellCommand('date --set="2025-01-01"'), false);
+	assert.equal(isReadOnlyShellCommand("date 010100002025"), false);
+	assert.equal(isReadOnlyShellCommand("lsof -i :3000"), true);
+	assert.equal(isReadOnlyShellCommand("jq '.name' package.json"), true);
+	assert.equal(isReadOnlyShellCommand("diff -u a.ts b.ts"), true);
+	assert.equal(isReadOnlyShellCommand("nl -ba policy.ts | head -n 20"), true);
+	assert.equal(isReadOnlyShellCommand("rg foo src || true"), true);
+	assert.equal(isReadOnlyShellCommand("git status && true"), true);
+	assert.equal(isReadOnlyShellCommand("false"), true);
+
+	// P0.1: git stash list, git tag -l/--list/bare, git remote -v/show/get-url vs mutating forms
+	assert.equal(isReadOnlyShellCommand("git stash list"), true);
+	assert.equal(isReadOnlyShellCommand("git stash show"), true);
+	assert.equal(isReadOnlyShellCommand("git stash"), false);
+	assert.equal(isReadOnlyShellCommand("git stash push -m wip"), false);
+	assert.equal(isReadOnlyShellCommand("git stash pop"), false);
+	assert.equal(isReadOnlyShellCommand("git stash drop"), false);
+	assert.equal(isReadOnlyShellCommand("git stash apply"), false);
+	assert.equal(isReadOnlyShellCommand("git stash clear"), false);
+	assert.equal(isReadOnlyShellCommand("git tag"), true);
+	assert.equal(isReadOnlyShellCommand("git tag -l"), true);
+	assert.equal(isReadOnlyShellCommand("git tag --list 'v*'"), true);
+	assert.equal(isReadOnlyShellCommand("git tag -l --sort=-v:refname"), true);
+	assert.equal(isReadOnlyShellCommand("git tag v1.0.0"), false);
+	assert.equal(isReadOnlyShellCommand("git tag -a v1.0.0 -m release"), false);
+	assert.equal(isReadOnlyShellCommand("git tag -d v1.0.0"), false);
+	assert.equal(isReadOnlyShellCommand("git remote"), true);
+	assert.equal(isReadOnlyShellCommand("git remote -v"), true);
+	assert.equal(isReadOnlyShellCommand("git remote show origin"), true);
+	assert.equal(isReadOnlyShellCommand("git remote get-url origin"), true);
+	assert.equal(isReadOnlyShellCommand("git remote add upstream https://example.com/repo.git"), false);
+	assert.equal(isReadOnlyShellCommand("git remote set-url origin https://example.com/repo.git"), false);
+	assert.equal(isReadOnlyShellCommand("git remote remove origin"), false);
+
+	// P0.1: multiline read-only commands vs multiline with mutating segment
+	assert.equal(isReadOnlyShellCommand("git status\ngit diff --stat"), true);
+	assert.equal(isReadOnlyShellCommand("ls -la\n# comment line\nwc -l policy.ts\n"), true);
+	assert.equal(isReadOnlyShellCommand("git status\nrm -rf /tmp/foo"), false);
+	assert.equal(isReadOnlyShellCommand("echo ok\necho bad > out.txt"), false);
+
+	// P0.1: env -i and safe env prefixes
+	assert.equal(isReadOnlyShellCommand("env -i ls -la"), true);
+	assert.equal(isReadOnlyShellCommand("env --ignore-environment FOO=bar pwd"), true);
+	assert.equal(isReadOnlyShellCommand("env -i PATH=/tmp ls"), false);
+
+	// P0.1: quoted /dev/null and &> redirections
+	assert.equal(isReadOnlyShellCommand('rg foo src > "/dev/null"'), true);
+	assert.equal(isReadOnlyShellCommand("rg foo src 2> '/dev/null'"), true);
+	assert.equal(isReadOnlyShellCommand('rg foo src &> "/dev/null"'), true);
+	assert.equal(isReadOnlyShellCommand("rg foo src &> /dev/null"), true);
+	assert.equal(isReadOnlyShellCommand('rg foo src &> "/tmp/out"'), false);
+
+	// P0.1: bracket expressions in sed skipDelimited & GNU sed abbreviated mutating flags
+	assert.equal(isReadOnlyShellCommand("sed 's/[/]w/bar/' file.txt"), true);
+	assert.equal(isReadOnlyShellCommand("sed 's/[/]x/bar/w out.txt' file.txt"), false);
+	assert.equal(isReadOnlyShellCommand("sed --in-p 's/foo/bar/' file.txt"), false);
+	assert.equal(isReadOnlyShellCommand("sed --in-pl 's/foo/bar/' file.txt"), false);
+	assert.equal(isReadOnlyShellCommand("sed --in-p=.bak 's/foo/bar/' file.txt"), false);
+	assert.equal(isReadOnlyShellCommand("sed --fi script.sed file.txt"), false);
+	assert.equal(isReadOnlyShellCommand("sed --file=script.sed file.txt"), false);
+	assert.equal(isReadOnlyShellCommand("sed --expr '1w out.txt' file.txt"), false);
 });
 
 it("blocks direct work according to enforcement, preset, and allowReadCommands", () => {
@@ -175,6 +250,75 @@ it("blocks direct work according to enforcement, preset, and allowReadCommands",
 			{ enforcement: "block", contractPreset: "delegate-only", allowReadCommands: true },
 		),
 	);
+
+	// P1.5: pi__terminals__tools__* guarding
+	assert.ok(
+		isDirectWorkBlocked(
+			"pi__terminals__tools__open",
+			{ command: "npm test" },
+			{ enforcement: "guard", contractPreset: "standard", allowReadCommands: true },
+		),
+	);
+	assert.ok(
+		isDirectWorkBlocked(
+			"pi__terminals__tools__send",
+			{ text: "ls\n" },
+			{ enforcement: "guard", contractPreset: "standard", allowReadCommands: true },
+		),
+	);
+	assert.ok(
+		isDirectWorkBlocked(
+			"pi__terminals__tools__close",
+			{},
+			{ enforcement: "block", contractPreset: "standard", allowReadCommands: true },
+		),
+	);
+	assert.equal(
+		isDirectWorkBlocked(
+			"pi__terminals__tools__list",
+			{},
+			{ enforcement: "guard", contractPreset: "standard", allowReadCommands: true },
+		),
+		undefined,
+	);
+	assert.equal(
+		isDirectWorkBlocked(
+			"pi__terminals__tools__read",
+			{},
+			{ enforcement: "guard", contractPreset: "standard", allowReadCommands: true },
+		),
+		undefined,
+	);
+	assert.equal(
+		isDirectWorkBlocked(
+			"pi__terminals__tools__capture",
+			{},
+			{ enforcement: "guard", contractPreset: "standard", allowReadCommands: true },
+		),
+		undefined,
+	);
+	assert.ok(
+		isDirectWorkBlocked(
+			"pi__terminals__tools__list",
+			{},
+			{ enforcement: "guard", contractPreset: "standard", allowReadCommands: false },
+		),
+	);
+	assert.ok(
+		isDirectWorkBlocked(
+			"pi__terminals__tools__read",
+			{},
+			{ enforcement: "block", contractPreset: "delegate-only", allowReadCommands: true },
+		),
+	);
+	assert.equal(
+		isDirectWorkBlocked(
+			"pi__terminals__tools__open",
+			{ command: "npm test" },
+			{ enforcement: "instruct", contractPreset: "standard", allowReadCommands: false },
+		),
+		undefined,
+	);
 });
 
 it("enforces spawn model policies across pinned, flexible, fallback-only, and non-lane names", () => {
@@ -205,14 +349,20 @@ it("enforces spawn model policies across pinned, flexible, fallback-only, and no
 	assert.equal(isSpawnModelBlocked({ name: "oracle-1", model: fallback }, cfg), undefined);
 	assert.ok(isSpawnModelBlocked({ name: "oracle-1", model: other }, cfg));
 
-	// Pinned mode allows non-lane-prefixed spawn names
-	assert.equal(isSpawnModelBlocked({ name: "worker-1" }, cfg), undefined);
-	assert.equal(isSpawnModelBlocked({ name: "worker-1", model: other }, cfg), undefined);
+	// P0.2: Pinned mode blocks non-lane-prefixed and missing spawn names
+	assert.match(isSpawnModelBlocked({ name: "worker-1" }, cfg) ?? "", /lane prefix/);
+	assert.match(
+		isSpawnModelBlocked({ name: "helper-1", model: other }, cfg) ?? "",
+		/binho__oh_my_roam__config__resolve/,
+	);
+	assert.match(isSpawnModelBlocked({ name: "my-fixer", model: primary }, cfg) ?? "", /lane prefix/);
+	assert.match(isSpawnModelBlocked({ model: primary }, cfg) ?? "", /lane prefix/);
 
-	// Flexible model policy allows any model
+	// Flexible model policy allows any model and any name
 	const flexibleCfg = { ...cfg, modelPolicy: "flexible" as const };
 	assert.equal(isSpawnModelBlocked({ name: "fixer-1", model: other }, flexibleCfg), undefined);
 	assert.equal(isSpawnModelBlocked({ name: "fixer-1" }, flexibleCfg), undefined);
+	assert.equal(isSpawnModelBlocked({ name: "helper-1", model: other }, flexibleCfg), undefined);
 
 	assert.equal(resolveLaneConfig("fixer", cfg).tools, null);
 	assert.match(buildOhMyRoamPrompt(cfg), /OH MY ROAM[\s\S]*claude-sonnet-4/);
@@ -278,4 +428,9 @@ it("builds consistent orchestrator prompts for review-heavy, delegate-only, and 
 	assert.match(blockWithRead, /Read-only shell inspection/);
 	assert.doesNotMatch(blockWithRead, /Every deliverable and command must go to subagents/);
 	assert.doesNotMatch(blockWithRead, /Shell commands are disallowed on the main agent/);
+
+	// P0.3: prompt advises async/fire-and-forget spawns to avoid codemode timeouts
+	assert.match(reviewHeavy, /fire-and-forget|async/i);
+	assert.match(reviewHeavy, /timeout/i);
+	assert.match(reviewHeavy, /short bounded/i);
 });

@@ -23,7 +23,7 @@ import {
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
 import { firstOffered, ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
 	type ContractPreset,
 	DEFAULT_OH_MY_ROAM,
@@ -54,6 +54,17 @@ export const CONFIG_READ = [
 ] as const;
 
 const EXTRA_RULES_SHEET = "extra-rules";
+const MAX_EXTRA_RULES_LENGTH = 2000;
+const MAX_LANE_PROMPT_LENGTH = 2000;
+const MAX_LANE_TOOLS = 40;
+const MAX_LANE_TOOL_LENGTH = 120;
+
+function parseTools(raw: string): string[] {
+	return raw
+		.split(",")
+		.map((s) => s.trim())
+		.filter((s) => s.length > 0);
+}
 
 const LANE_LABEL_KEY: Record<LaneId, "laneExplorer" | "laneLibrarian" | "laneOracle" | "laneDesigner" | "laneFixer"> = {
 	explorer: "laneExplorer",
@@ -142,21 +153,26 @@ function MakeBody({ workspace, onState, start, blocked, prefill }: MakeFormProps
 		setLanes((prev) => ({ ...prev, [laneId]: mergeLane(prev[laneId], patch) }));
 	};
 
+	const extraRulesError = extraRules.trim().length > MAX_EXTRA_RULES_LENGTH ? t("errExtraRulesTooLong") : undefined;
+
 	useMakeState(
 		onState,
-		() => ({
-			kind: "ready",
-			input: {
-				enabled,
-				enforcement,
-				contractPreset,
-				modelPolicy,
-				allowReadCommands,
-				extraRules: extraRules.trim(),
-				lanes,
-			},
-		}),
-		[enabled, enforcement, contractPreset, modelPolicy, allowReadCommands, extraRules, lanes],
+		() =>
+			extraRulesError !== undefined
+				? { kind: "missing", line: extraRulesError }
+				: {
+						kind: "ready",
+						input: {
+							enabled,
+							enforcement,
+							contractPreset,
+							modelPolicy,
+							allowReadCommands,
+							extraRules: extraRules.trim(),
+							lanes,
+						},
+					},
+		[enabled, enforcement, contractPreset, modelPolicy, allowReadCommands, extraRules, extraRulesError, lanes],
 	);
 
 	const enforcementOptions = [
@@ -219,14 +235,24 @@ function MakeBody({ workspace, onState, start, blocked, prefill }: MakeFormProps
 				/>
 			</RowList>
 			<Field.Root className={styles.field}>
-				<Field.Label>{t("fieldExtraRules")}</Field.Label>
+				<div className={styles.fieldHeader}>
+					<Field.Label>{t("fieldExtraRules")}</Field.Label>
+					<span
+						className={styles.charCount}
+						data-over={extraRules.length > MAX_EXTRA_RULES_LENGTH ? "true" : "false"}
+					>
+						{extraRules.length}/{MAX_EXTRA_RULES_LENGTH}
+					</span>
+				</div>
 				<TextArea
 					disabled={blocked}
+					maxLength={MAX_EXTRA_RULES_LENGTH}
 					placeholder={t("fieldExtraRulesPlaceholder")}
 					rows={4}
 					value={extraRules}
 					onValueChange={setExtraRules}
 				/>
+				<ErrorLine text={extraRulesError} />
 			</Field.Root>
 			<RowHeading>{t("lanesHeading")}</RowHeading>
 			<RowNote>{t("lanesNote")}</RowNote>
@@ -455,9 +481,10 @@ function ExtraRulesSheet({ extraRules, edit }: { readonly extraRules: string; re
 
 	const shownRules = draftRules ?? extraRules;
 	const dirty = draftRules !== undefined && draftRules !== extraRules;
+	const rulesError = shownRules.trim().length > MAX_EXTRA_RULES_LENGTH ? t("errExtraRulesTooLong") : undefined;
 
 	const handleSave = async () => {
-		if (!dirty) return;
+		if (!dirty || rulesError !== undefined || action.pending) return;
 		setSaved(false);
 		const res = await action.run((ctx) => edit.set({ extraRules: shownRules.trim() }, ctx));
 		if (res.kind === "done") {
@@ -469,26 +496,39 @@ function ExtraRulesSheet({ extraRules, edit }: { readonly extraRules: string; re
 	return (
 		<Stack align="stretch" gap="small">
 			<Field.Root className={styles.field}>
-				<Field.Label>{t("fieldExtraRules")}</Field.Label>
+				<div className={styles.fieldHeader}>
+					<Field.Label>{t("fieldExtraRules")}</Field.Label>
+					<span
+						className={styles.charCount}
+						data-over={shownRules.length > MAX_EXTRA_RULES_LENGTH ? "true" : "false"}
+					>
+						{shownRules.length}/{MAX_EXTRA_RULES_LENGTH}
+					</span>
+				</div>
 				<TextArea
 					autoFocus
 					disabled={action.pending}
+					maxLength={MAX_EXTRA_RULES_LENGTH}
 					placeholder={t("fieldExtraRulesPlaceholder")}
 					rows={8}
 					value={shownRules}
 					onValueChange={(value: string) => {
 						setSaved(false);
-						setDraftRules(value);
+						setDraftRules(value === extraRules ? undefined : value);
 					}}
 				/>
 			</Field.Root>
 			<Stack direction="row" align="center" gap="small">
-				<Button disabled={!dirty} pending={action.pending} onClick={() => void handleSave()}>
+				<Button
+					disabled={!dirty || rulesError !== undefined}
+					pending={action.pending}
+					onClick={() => void handleSave()}
+				>
 					{t("save")}
 				</Button>
 				{saved && !dirty ? <Text>{t("saved")}</Text> : null}
 			</Stack>
-			<ErrorLine text={action.error} />
+			<ErrorLine text={rulesError ?? action.error} />
 		</Stack>
 	);
 }
@@ -552,19 +592,48 @@ function LaneSheet({
 	const toolsString = lane.tools.join(", ");
 	const [draftTools, setDraftTools] = useState<string>();
 	const [draftPrompt, setDraftPrompt] = useState<string>();
+	const nextFallbackIdRef = useRef(lane.fallbacks.length + 1);
+	const pendingRemovedIndexRef = useRef<number | null>(null);
+	const [fallbackIds, setFallbackIds] = useState<number[]>(() => lane.fallbacks.map((_, i) => i + 1));
+
+	let resolvedFallbackIds = fallbackIds;
+	if (resolvedFallbackIds.length !== lane.fallbacks.length) {
+		let next = [...resolvedFallbackIds];
+		if (next.length > lane.fallbacks.length) {
+			const removedAt = pendingRemovedIndexRef.current;
+			if (removedAt !== null && removedAt >= 0 && removedAt < next.length) {
+				next.splice(removedAt, 1);
+				pendingRemovedIndexRef.current = null;
+			}
+			if (next.length > lane.fallbacks.length) {
+				next = next.slice(0, lane.fallbacks.length);
+			}
+		}
+		while (next.length < lane.fallbacks.length) {
+			next.push(nextFallbackIdRef.current++);
+		}
+		resolvedFallbackIds = next;
+		setFallbackIds(next);
+	}
 
 	const shownTools = draftTools ?? toolsString;
 	const shownPrompt = draftPrompt ?? lane.prompt;
 	const dirty =
 		(draftTools !== undefined && draftTools !== toolsString) ||
 		(draftPrompt !== undefined && draftPrompt !== lane.prompt);
+	const parsedTools = parseTools(shownTools);
+	const toolsError =
+		parsedTools.length > MAX_LANE_TOOLS
+			? t("errLaneToolsTooMany")
+			: parsedTools.some((tool) => tool.length > MAX_LANE_TOOL_LENGTH)
+				? t("errLaneToolTooLong")
+				: undefined;
+	const promptError = shownPrompt.trim().length > MAX_LANE_PROMPT_LENGTH ? t("errLanePromptTooLong") : undefined;
+	const validationError = toolsError ?? promptError;
+	const pickersEnabled = canEdit && !pending;
 
 	const saveDetails = async () => {
-		if (!canEdit || !dirty) return;
-		const parsedTools = shownTools
-			.split(",")
-			.map((s) => s.trim())
-			.filter((s) => s.length > 0);
+		if (!canEdit || !dirty || pending || validationError !== undefined) return;
 		const ok = await onUpdate({ tools: parsedTools, prompt: shownPrompt.trim() });
 		if (ok !== false) {
 			setDraftTools(undefined);
@@ -573,22 +642,26 @@ function LaneSheet({
 	};
 
 	const addFallback = () => {
-		if (!canEdit || lane.fallbacks.length >= MAX_FALLBACKS) return;
+		if (!canEdit || pending || lane.fallbacks.length >= MAX_FALLBACKS) return;
 		const seed: ModelChoice | null = lane.model ?? firstOffered(models);
 		if (seed === null) return;
-		onUpdate({ fallbacks: [...lane.fallbacks, seed] });
+		void onUpdate({ fallbacks: [...lane.fallbacks, seed] });
 	};
 
 	const updateFallback = (index: number, next: ModelChoice) => {
-		if (!canEdit) return;
+		if (!canEdit || pending) return;
 		const copy = [...lane.fallbacks];
 		copy[index] = next;
-		onUpdate({ fallbacks: copy });
+		void onUpdate({ fallbacks: copy });
 	};
 
-	const removeFallback = (index: number) => {
-		if (!canEdit) return;
-		onUpdate({ fallbacks: lane.fallbacks.filter((_, i) => i !== index) });
+	const removeFallback = async (index: number) => {
+		if (!canEdit || pending) return;
+		pendingRemovedIndexRef.current = index;
+		const ok = await onUpdate({ fallbacks: lane.fallbacks.filter((_, i) => i !== index) });
+		if (ok === false) {
+			pendingRemovedIndexRef.current = null;
+		}
 	};
 
 	return (
@@ -599,8 +672,8 @@ function LaneSheet({
 					models={models}
 					value={lane.model}
 					addProvidersAt={workspace}
-					onChange={canEdit ? (choice) => onUpdate({ model: choice }) : undefined}
-					onNone={canEdit ? () => onUpdate({ model: null }) : undefined}
+					onChange={pickersEnabled ? (choice) => void onUpdate({ model: choice }) : undefined}
+					onNone={pickersEnabled ? () => void onUpdate({ model: null }) : undefined}
 				/>
 			</RowList>
 			<div className={styles.fallbackBox}>
@@ -619,20 +692,24 @@ function LaneSheet({
 					) : null}
 				</div>
 				{lane.fallbacks.map((fb, index) => (
-					// biome-ignore lint/suspicious/noArrayIndexKey: ordered fallback chain
-					<Stack key={index} align="stretch" gap="xSmall">
+					<Stack
+						key={resolvedFallbackIds[index]}
+						align="stretch"
+						gap="xSmall"
+						data-fallback-row={resolvedFallbackIds[index]}
+					>
 						<RowList>
 							<ModelPicker
 								variant="rows"
 								models={models}
 								value={fb}
 								addProvidersAt={workspace}
-								onChange={canEdit ? (choice) => updateFallback(index, choice) : undefined}
+								onChange={pickersEnabled ? (choice) => updateFallback(index, choice) : undefined}
 							/>
 						</RowList>
 						{canEdit ? (
 							<Stack align="end">
-								<Button hierarchy="tertiary" disabled={pending} onClick={() => removeFallback(index)}>
+								<Button hierarchy="tertiary" disabled={pending} onClick={() => void removeFallback(index)}>
 									{t("laneRemoveFallback")}
 								</Button>
 							</Stack>
@@ -646,27 +723,39 @@ function LaneSheet({
 					disabled={!canEdit || pending}
 					value={shownTools}
 					onBlur={autoApplyDetails ? () => void saveDetails() : undefined}
-					onChange={(event) => setDraftTools(event.currentTarget.value)}
+					onChange={(event) => {
+						const next = event.currentTarget.value;
+						setDraftTools(next === toolsString ? undefined : next);
+					}}
 				/>
 			</Field.Root>
 			<Field.Root className={styles.field}>
-				<Field.Label>{t("lanePrompt")}</Field.Label>
+				<div className={styles.fieldHeader}>
+					<Field.Label>{t("lanePrompt")}</Field.Label>
+					<span
+						className={styles.charCount}
+						data-over={shownPrompt.length > MAX_LANE_PROMPT_LENGTH ? "true" : "false"}
+					>
+						{shownPrompt.length}/{MAX_LANE_PROMPT_LENGTH}
+					</span>
+				</div>
 				<TextArea
 					disabled={!canEdit || pending}
+					maxLength={MAX_LANE_PROMPT_LENGTH}
 					rows={4}
 					value={shownPrompt}
 					onBlur={autoApplyDetails ? () => void saveDetails() : undefined}
-					onValueChange={setDraftPrompt}
+					onValueChange={(value: string) => setDraftPrompt(value === lane.prompt ? undefined : value)}
 				/>
 			</Field.Root>
 			{canEdit && dirty ? (
 				<Stack direction="row" align="center" gap="small">
-					<Button pending={pending} onClick={() => void saveDetails()}>
+					<Button disabled={validationError !== undefined} pending={pending} onClick={() => void saveDetails()}>
 						{t("save")}
 					</Button>
 				</Stack>
 			) : null}
-			<ErrorLine text={error} />
+			<ErrorLine text={validationError ?? error} />
 		</Stack>
 	);
 }

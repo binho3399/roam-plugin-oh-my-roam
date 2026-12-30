@@ -2,7 +2,13 @@
 // and enforces direct-work and pinned-model guards via beforeTool on the main conversation.
 import { agentTool, arr, contribute, defineFacet, nul, obj, str, union, withTicks } from "@earendil-works/pi-roam/v1";
 import { conversationId, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import { type ConversationId, hook, type PromptSection, ToolTask } from "@earendil-works/pi-roam/v1/worker";
+import {
+	type ConversationId,
+	hook,
+	type PromptSection,
+	ROOT_CONVERSATION_ID,
+	ToolTask,
+} from "@earendil-works/pi-roam/v1/worker";
 import {
 	againWhen,
 	answered,
@@ -21,7 +27,83 @@ import {
 import { ohMyRoamPlugin } from "./plugin.ts";
 import { buildOhMyRoamPrompt, isDirectWorkBlocked, isSpawnModelBlocked, resolveLaneConfig } from "./policy.ts";
 
-/** Returns true when guard enforcement should apply to `target` (fail-closed if settings are missing/unknown). */
+export type BeforeToolAuditStats = {
+	allowed: number;
+	blocked: number;
+	byTool: Record<string, { allowed: number; blocked: number }>;
+};
+
+const AUDIT_STATS_KEY = Symbol.for("binho.oh-my-roam.beforeToolAudit");
+
+function getAuditStore(): BeforeToolAuditStats {
+	const g = globalThis as Record<symbol, BeforeToolAuditStats | undefined>;
+	let store = g[AUDIT_STATS_KEY];
+	if (store === undefined) {
+		store = { allowed: 0, blocked: 0, byTool: {} };
+		g[AUDIT_STATS_KEY] = store;
+	}
+	return store;
+}
+
+/** Returns a snapshot of `beforeTool` allow/block counts recorded by this worker. */
+export function getBeforeToolAuditStats(): BeforeToolAuditStats {
+	const store = getAuditStore();
+	const byTool: Record<string, { allowed: number; blocked: number }> = {};
+	for (const [tool, counts] of Object.entries(store.byTool)) {
+		byTool[tool] = { ...counts };
+	}
+	return {
+		allowed: store.allowed,
+		blocked: store.blocked,
+		byTool,
+	};
+}
+
+/** Resets in-memory `beforeTool` audit counters (intended for tests). */
+export function resetBeforeToolAuditStats(): void {
+	const store = getAuditStore();
+	store.allowed = 0;
+	store.blocked = 0;
+	store.byTool = {};
+}
+
+function recordBeforeToolAudit(
+	decision: "allow" | "block",
+	toolName: string,
+	convId: ConversationId,
+	reason?: string,
+): void {
+	const store = getAuditStore();
+	if (decision === "block") {
+		store.blocked += 1;
+	} else {
+		store.allowed += 1;
+	}
+	const entry = store.byTool[toolName] ?? { allowed: 0, blocked: 0 };
+	if (decision === "block") {
+		entry.blocked += 1;
+	} else {
+		entry.allowed += 1;
+	}
+	store.byTool[toolName] = entry;
+	console.info(
+		JSON.stringify({
+			plugin: "binho.oh-my-roam",
+			event: "beforeTool",
+			decision,
+			tool: toolName,
+			conversationId: convId,
+			...(reason !== undefined ? { reason } : {}),
+		}),
+	);
+}
+
+/**
+ * Returns true when guard enforcement should apply to `target`.
+ * Uses `current.main` once `SessionSettings` is known; before settings load,
+ * falls back to `ROOT_CONVERSATION_ID` so the main conversation remains guarded
+ * without falsely blocking subagents that call tools early at startup.
+ */
 export function shouldEnforceForConversation(
 	target: ConversationId,
 	current: SessionSettings | undefined | null,
@@ -29,7 +111,7 @@ export function shouldEnforceForConversation(
 	if (current?.known) {
 		return target === conversationId(current.main);
 	}
-	return true;
+	return target === ROOT_CONVERSATION_ID;
 }
 
 const ResolvedLaneSchema = obj({
@@ -102,10 +184,16 @@ export default defineFacet((host) => {
 						if (!shouldEnforceForConversation(api.conversationId, settings.value)) return undefined;
 						const args = (call.arguments ?? {}) as Record<string, unknown>;
 						const directBlock = isDirectWorkBlocked(call.name, args, cfg);
-						if (directBlock !== undefined) return { block: directBlock };
+						if (directBlock !== undefined) {
+							recordBeforeToolAudit("block", call.name, api.conversationId, directBlock);
+							return { block: directBlock };
+						}
 						if (call.name === "pi__subagents__tools__spawn") {
 							const spawnBlock = isSpawnModelBlocked(args, cfg);
-							if (spawnBlock !== undefined) return { block: spawnBlock };
+							if (spawnBlock !== undefined) {
+								recordBeforeToolAudit("block", call.name, api.conversationId, spawnBlock);
+								return { block: spawnBlock };
+							}
 						}
 						if (
 							call.name === "pi__subagents__tools__update" &&
@@ -114,8 +202,12 @@ export default defineFacet((host) => {
 							args.model !== undefined
 						) {
 							const updateBlock = isSpawnModelBlocked(args, cfg);
-							if (updateBlock !== undefined) return { block: updateBlock };
+							if (updateBlock !== undefined) {
+								recordBeforeToolAudit("block", call.name, api.conversationId, updateBlock);
+								return { block: updateBlock };
+							}
 						}
+						recordBeforeToolAudit("allow", call.name, api.conversationId);
 						return undefined;
 					},
 				}),
