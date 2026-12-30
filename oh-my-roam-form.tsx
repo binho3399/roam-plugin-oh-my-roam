@@ -23,7 +23,7 @@ import {
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
 import { firstOffered, ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
 	type ContractPreset,
 	DEFAULT_OH_MY_ROAM,
@@ -73,14 +73,8 @@ function getLaneValidationError(tools: readonly string[], prompt: string): LaneV
 	return undefined;
 }
 
-function buildFallbackRowKeys(fallbacks: readonly ModelChoice[]): string[] {
-	const counts = new Map<string, number>();
-	return fallbacks.map((fb) => {
-		const base = `${fb.provider}:${fb.model}:${fb.thinking}`;
-		const occurrence = counts.get(base) ?? 0;
-		counts.set(base, occurrence + 1);
-		return `${base}:${occurrence}`;
-	});
+function getExtraRulesError(value: string, t: (key: "errExtraRulesTooLong") => string): string | undefined {
+	return value.length > MAX_EXTRA_RULES_LENGTH ? t("errExtraRulesTooLong") : undefined;
 }
 
 function useLaneDrafts() {
@@ -220,7 +214,7 @@ function MakeBody({ workspace, onState, start, blocked, prefill }: MakeFormProps
 		setLanes((prev) => ({ ...prev, [laneId]: mergeLane(prev[laneId], patch) }));
 	};
 
-	const extraRulesError = extraRules.length > MAX_EXTRA_RULES_LENGTH ? t("errExtraRulesTooLong") : undefined;
+	const extraRulesError = getExtraRulesError(extraRules, t);
 	let laneErrorKey: LaneValidationErrorKey | undefined;
 	for (const laneId of LANE_IDS) {
 		const draft = laneDrafts[laneId];
@@ -229,7 +223,8 @@ function MakeBody({ workspace, onState, start, blocked, prefill }: MakeFormProps
 		laneErrorKey = getLaneValidationError(laneTools, lanePrompt);
 		if (laneErrorKey !== undefined) break;
 	}
-	const formError = extraRulesError ?? (laneErrorKey !== undefined ? t(laneErrorKey) : undefined);
+	const laneDraftError = laneErrorKey !== undefined ? t(laneErrorKey) : undefined;
+	const formError = extraRulesError ?? laneDraftError;
 
 	useMakeState(
 		onState,
@@ -335,6 +330,7 @@ function MakeBody({ workspace, onState, start, blocked, prefill }: MakeFormProps
 					/>
 				))}
 			</RowList>
+			<ErrorLine text={laneDraftError} />
 			{openLaneId !== undefined ? (
 				<SheetFrame onClose={sheet.close} title={t(LANE_LABEL_KEY[openLaneId])}>
 					<LaneSheet
@@ -569,7 +565,7 @@ function ExtraRulesSheet({
 
 	const shownRules = draftRules ?? extraRules;
 	const dirty = draftRules !== undefined && draftRules !== extraRules;
-	const rulesError = shownRules.length > MAX_EXTRA_RULES_LENGTH ? t("errExtraRulesTooLong") : undefined;
+	const rulesError = getExtraRulesError(shownRules, t);
 
 	const handleSave = async () => {
 		if (!dirty || rulesError !== undefined || action.pending) return;
@@ -682,7 +678,32 @@ function LaneSheet({
 	const toolsString = lane.tools.join(", ");
 	const draftTools = draft?.tools;
 	const draftPrompt = draft?.prompt;
-	const fallbackRowKeys = buildFallbackRowKeys(lane.fallbacks);
+	const nextFallbackIdRef = useRef(lane.fallbacks.length + 1);
+	const pendingFallbackOpRef = useRef<
+		{ readonly kind: "add" } | { readonly kind: "remove"; readonly index: number } | null
+	>(null);
+	const [fallbackIds, setFallbackIds] = useState<number[]>(() => lane.fallbacks.map((_, i) => i + 1));
+
+	useEffect(() => {
+		setFallbackIds((prev) => {
+			if (prev.length === lane.fallbacks.length) return prev;
+			const pendingOp = pendingFallbackOpRef.current;
+			if (pendingOp?.kind === "add" && lane.fallbacks.length === prev.length + 1) {
+				pendingFallbackOpRef.current = null;
+				return [...prev, nextFallbackIdRef.current++];
+			}
+			if (pendingOp?.kind === "remove" && lane.fallbacks.length === prev.length - 1) {
+				pendingFallbackOpRef.current = null;
+				return prev.filter((_, i) => i !== pendingOp.index);
+			}
+			if (prev.length > lane.fallbacks.length) return prev.slice(0, lane.fallbacks.length);
+			const next = [...prev];
+			while (next.length < lane.fallbacks.length) {
+				next.push(nextFallbackIdRef.current++);
+			}
+			return next;
+		});
+	}, [lane.fallbacks.length]);
 
 	const shownTools = draftTools ?? toolsString;
 	const shownPrompt = draftPrompt ?? lane.prompt;
@@ -703,11 +724,18 @@ function LaneSheet({
 		}
 	};
 
-	const addFallback = () => {
+	const addFallback = async () => {
 		if (!canEdit || pending || lane.fallbacks.length >= MAX_FALLBACKS) return;
 		const seed: ModelChoice | null = lane.model ?? firstOffered(models);
 		if (seed === null) return;
-		void onUpdate({ fallbacks: [...lane.fallbacks, seed] });
+		pendingFallbackOpRef.current = { kind: "add" };
+		const ok = await onUpdate({ fallbacks: [...lane.fallbacks, seed] });
+		if (pendingFallbackOpRef.current !== null) {
+			pendingFallbackOpRef.current = null;
+			if (ok !== false) {
+				setFallbackIds((prev) => [...prev, nextFallbackIdRef.current++]);
+			}
+		}
 	};
 
 	const updateFallback = (index: number, next: ModelChoice) => {
@@ -717,9 +745,16 @@ function LaneSheet({
 		void onUpdate({ fallbacks: copy });
 	};
 
-	const removeFallback = (index: number) => {
+	const removeFallback = async (index: number) => {
 		if (!canEdit || pending) return;
-		void onUpdate({ fallbacks: lane.fallbacks.filter((_, i) => i !== index) });
+		pendingFallbackOpRef.current = { kind: "remove", index };
+		const ok = await onUpdate({ fallbacks: lane.fallbacks.filter((_, i) => i !== index) });
+		if (pendingFallbackOpRef.current !== null) {
+			pendingFallbackOpRef.current = null;
+			if (ok !== false) {
+				setFallbackIds((prev) => prev.filter((_, i) => i !== index));
+			}
+		}
 	};
 
 	return (
@@ -743,37 +778,35 @@ function LaneSheet({
 						<Button
 							hierarchy="tertiary"
 							disabled={pending || (lane.model === null && firstOffered(models) === null)}
-							onClick={addFallback}
+							onClick={() => void addFallback()}
 						>
 							{t("laneAddFallback")}
 						</Button>
 					) : null}
 				</div>
-				{lane.fallbacks.map((fb, index) => (
-					<Stack
-						key={fallbackRowKeys[index]}
-						align="stretch"
-						gap="xSmall"
-						data-fallback-row={fallbackRowKeys[index]}
-					>
-						<RowList>
-							<ModelPicker
-								variant="rows"
-								models={models}
-								value={fb}
-								addProvidersAt={workspace}
-								onChange={pickersEnabled ? (choice) => updateFallback(index, choice) : undefined}
-							/>
-						</RowList>
-						{canEdit ? (
-							<Stack align="end">
-								<Button hierarchy="tertiary" disabled={pending} onClick={() => removeFallback(index)}>
-									{t("laneRemoveFallback")}
-								</Button>
-							</Stack>
-						) : null}
-					</Stack>
-				))}
+				{lane.fallbacks.map((fb, index) => {
+					const rowId = fallbackIds[index] ?? -(index + 1);
+					return (
+						<Stack key={rowId} align="stretch" gap="xSmall" data-fallback-row={rowId}>
+							<RowList>
+								<ModelPicker
+									variant="rows"
+									models={models}
+									value={fb}
+									addProvidersAt={workspace}
+									onChange={pickersEnabled ? (choice) => updateFallback(index, choice) : undefined}
+								/>
+							</RowList>
+							{canEdit ? (
+								<Stack align="end">
+									<Button hierarchy="tertiary" disabled={pending} onClick={() => void removeFallback(index)}>
+										{t("laneRemoveFallback")}
+									</Button>
+								</Stack>
+							) : null}
+						</Stack>
+					);
+				})}
 			</div>
 			<Field.Root className={styles.field}>
 				<Field.Label>{t("laneTools")}</Field.Label>

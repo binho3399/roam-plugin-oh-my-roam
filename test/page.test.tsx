@@ -241,18 +241,24 @@ it("supports OhMyRoamMake flow and validates extraRules length", async () => {
 	const reopenedExplorerPrompt = (await page.screen.findByLabelText(/Role prompt/)) as HTMLTextAreaElement;
 	assert.equal(reopenedExplorerTools.value, "read, grep");
 	assert.equal(reopenedExplorerPrompt.value, "Unsaved explorer draft.");
-	// Invalid unsaved lane draft blocks Make submit state until fixed
+	// Invalid unsaved lane draft blocks Make submit state and surfaces error when sheet closes until fixed
 	const invalidTools = Array.from({ length: 41 }, (_, i) => `tool_${i}`).join(", ");
 	fireEvent.change(reopenedExplorerTools, { target: { value: invalidTools } });
 	await waitFor(() => {
 		assert.equal(latest?.kind, "missing");
 	});
-	fireEvent.change(reopenedExplorerTools, { target: { value: "read, grep" } });
+	fireEvent.click(await page.screen.findByRole("button", { name: "Close" }));
+	await waitFor(() => assert.equal(page.screen.queryByLabelText(/Role prompt/), null));
+	await page.screen.findByText("At most 40 tools are allowed per lane.");
+	await page.user.click(await page.screen.findByRole("button", { name: /Explorer/ }));
+	const fixExplorerTools = (await page.screen.findByLabelText(/Default tools/)) as HTMLInputElement;
+	fireEvent.change(fixExplorerTools, { target: { value: "read, grep" } });
 	await waitFor(() => {
 		assert.equal(latest?.kind, "ready");
 	});
 	fireEvent.click(await page.screen.findByRole("button", { name: "Close" }));
 	await waitFor(() => assert.equal(page.screen.queryByLabelText(/Role prompt/), null));
+	assert.equal(page.screen.queryByText("At most 40 tools are allowed per lane."), null);
 
 	page.render(
 		<OhMyRoamMake
@@ -636,7 +642,9 @@ it("updates primary and fallback models via ModelPicker in OhMyRoamSettings", as
 		assert.match(triggers[0]!.textContent ?? "", /high/);
 	});
 
-	// Change fallback model choice via ModelPicker
+	// Change fallback model choice via ModelPicker and verify row ID is preserved
+	const fallbackRowIdBefore = laneRoot.querySelector("[data-fallback-row]")?.getAttribute("data-fallback-row");
+	assert.ok(fallbackRowIdBefore);
 	await page.user.click(getThinkingTriggers()[1]!);
 	const lowOption = await waitFor(() => {
 		const el = document.querySelector('[data-providers-level="low"]');
@@ -660,6 +668,7 @@ it("updates primary and fallback models via ModelPicker in OhMyRoamSettings", as
 		assert.equal(triggers.length, 2);
 		assert.match(triggers[1]!.textContent ?? "", /low/);
 	});
+	assert.equal(laneRoot.querySelector("[data-fallback-row]")?.getAttribute("data-fallback-row"), fallbackRowIdBefore);
 
 	// Close and verify summary row and persisted state on reopen
 	await page.user.click(await page.screen.findByRole("button", { name: "Close" }));

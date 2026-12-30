@@ -413,6 +413,7 @@ it("builds consistent orchestrator prompts for review-heavy, delegate-only, and 
 	});
 	assert.match(reviewHeavy, /Preset: review-heavy/);
 	assert.match(reviewHeavy, /independent @oracle verification subagent/);
+	assert.match(reviewHeavy, /non-read-only terminal calls/);
 
 	const delegateOnly = buildOhMyRoamPrompt({
 		...DEFAULT_OH_MY_ROAM,
@@ -431,7 +432,8 @@ it("builds consistent orchestrator prompts for review-heavy, delegate-only, and 
 		allowReadCommands: true,
 	});
 	assert.match(blockWithRead, /Enforcement: block/);
-	assert.match(blockWithRead, /only read-only shell inspection is allowed/);
+	assert.match(blockWithRead, /non-read-only terminal calls/);
+	assert.match(blockWithRead, /only read-only shell and terminal inspection is allowed/);
 	assert.match(blockWithRead, /Read-only shell inspection/);
 	assert.doesNotMatch(blockWithRead, /Every deliverable and command must go to subagents/);
 	assert.doesNotMatch(blockWithRead, /Shell commands are disallowed on the main agent/);

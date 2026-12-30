@@ -124,9 +124,9 @@ export function buildOhMyRoamPrompt(config: OhMyRoamValue): string {
 	const canReadShell = config.allowReadCommands && config.contractPreset !== "delegate-only";
 	const watching: Record<EnforcementLevel, string> = {
 		instruct: "Standing contract only; tool calls are not blocked.",
-		guard: "Direct write, edit, and mutating bash calls on the main agent are blocked; delegate them to subagents.",
+		guard: "Direct write, edit, mutating bash, and non-read-only terminal calls on the main agent are blocked; delegate them to subagents.",
 		block: canReadShell
-			? "Strict mode: direct write, edit, and mutating bash calls on the main agent are blocked immediately; only read-only shell inspection is allowed."
+			? "Strict mode: direct write, edit, mutating bash, and non-read-only terminal calls on the main agent are blocked immediately; only read-only shell and terminal inspection is allowed."
 			: "Strict mode: direct work on the main agent is blocked immediately. Every deliverable and command must go to subagents.",
 	};
 	const presetGuidance: Record<ContractPreset, string> = {

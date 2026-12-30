@@ -218,6 +218,11 @@ function matchDevNullTarget(input: string, start: number): number | null {
 	return null;
 }
 
+function isUnsafeDoubleQuotedChar(input: string, index: number): boolean {
+	const ch = input[index];
+	return ch === "`" || (ch === "$" && (input[index + 1] === "(" || input[index + 1] === "{"));
+}
+
 function parseShellSegments(input: string): string[][] | null {
 	const segments: string[][] = [];
 	let currentTokens: string[] = [];
@@ -274,7 +279,7 @@ function parseShellSegments(input: string): string[][] | null {
 				i += 1;
 				continue;
 			}
-			if (ch === "`" || (ch === "$" && (input[i + 1] === "(" || input[i + 1] === "{"))) {
+			if (isUnsafeDoubleQuotedChar(input, i)) {
 				return null;
 			}
 			current += ch;
@@ -381,7 +386,7 @@ function parseShellSegments(input: string): string[][] | null {
 						j += 1;
 						continue;
 					}
-					if (tc === "`" || (tc === "$" && (input[j + 1] === "(" || input[j + 1] === "{"))) {
+					if (isUnsafeDoubleQuotedChar(input, j)) {
 						return null;
 					}
 					j += 1;
